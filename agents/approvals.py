@@ -129,12 +129,12 @@ def register_routes(app):
         mode: str
 
     @app.get("/approvals")
-    async def approvals_pending(authorization: str = Header(default="")):
+    def approvals_pending(authorization: str = Header(default="")):
         authorize(authorization)
         return {"items": pending_items()}
 
     @app.post("/approvals/{action_id}/{decision}")
-    async def approvals_decide(action_id: str, decision: str, authorization: str = Header(default="")):
+    def approvals_decide(action_id: str, decision: str, authorization: str = Header(default="")):
         authorize(authorization)
         if decision not in ("approve", "reject"):
             raise HTTPException(status_code=404, detail="Use approve or reject")
@@ -148,11 +148,11 @@ def register_routes(app):
             raise HTTPException(status_code=500, detail=str(exc)[:300])
 
     @app.get("/settings/mode")
-    async def mode_get():
+    def mode_get():
         return {"mode": get_mode(), "modes": list(MODES)}
 
     @app.post("/settings/mode")
-    async def mode_set(req: ModeRequest, authorization: str = Header(default="")):
+    def mode_set(req: ModeRequest, authorization: str = Header(default="")):
         authorize(authorization)
         try:
             return {"mode": set_mode(req.mode)}

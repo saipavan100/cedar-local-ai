@@ -6,13 +6,15 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 API_KEY_FILE = DATA / "api_auth_key.txt"
 SECRET_FILE = DATA / "session_signing_key.bin"
 COOKIE_NAME = "cedar_session"
+LOGIN_CODE_FILE = DATA / "login_code.json"
+LOGIN_CODE_SECONDS = 120
 SESSION_SECONDS = 30 * 24 * 60 * 60  # localhost-only app; sign in monthly
 
 def _secret():
@@ -55,6 +57,36 @@ def _valid_token(token):
         return hmac.compare_digest(supplied, expected)
     except (ValueError, TypeError, OSError):
         return False
+
+def _session_cookie(response):
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=_make_token(),
+        max_age=SESSION_SECONDS,
+        httponly=True,
+        secure=False,
+        samesite="strict",
+        path="/"
+    )
+    return response
+
+
+def _take_login_code():
+    """Read and delete the one-time code written by Start-Cedar.ps1."""
+    try:
+        data = json.loads(LOGIN_CODE_FILE.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    finally:
+        try:
+            LOGIN_CODE_FILE.unlink()  # one use only, valid or not
+        except OSError:
+            pass
+    if not isinstance(data, dict) or time.time() > float(data.get("expires", 0)):
+        return None
+    code = data.get("code")
+    return code if isinstance(code, str) and len(code) >= 32 else None
+
 
 def install_auth(app: FastAPI):
     @app.middleware("http")
@@ -104,17 +136,16 @@ def install_auth(app: FastAPI):
                 status_code=401
             )
 
-        response = JSONResponse({"authenticated": True})
-        response.set_cookie(
-            key=COOKIE_NAME,
-            value=_make_token(),
-            max_age=SESSION_SECONDS,
-            httponly=True,
-            secure=False,
-            samesite="strict",
-            path="/"
-        )
-        return response
+        return _session_cookie(JSONResponse({"authenticated": True}))
+
+    @app.get("/auth/open", include_in_schema=False)
+    async def cedar_open(code: str = ""):
+        """Automatic sign-in: Start-Cedar.ps1 opens this with a one-time code."""
+        expected = _take_login_code()
+        target = RedirectResponse("/", status_code=303)
+        if expected and hmac.compare_digest(code, expected):
+            return _session_cookie(target)
+        return target  # invalid or used code: dashboard shows the sign-in box
 
     @app.get("/auth/status")
     async def cedar_auth_status(request: Request):

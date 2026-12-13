@@ -239,10 +239,17 @@ TEXT_TYPES = {"Text", "ListItem", "DataItem", "TreeItem", "Hyperlink", "Header",
               "HeaderItem", "Edit", "Document", "Button", "MenuItem", "TabItem"}
 
 
+def _com_thread():
+    """UI Automation is COM; API requests run on worker threads that need COM set up."""
+    import pythoncom
+    pythoncom.CoInitialize()
+
+
 def read_window_text(name, max_chars=4000, max_elements=1500):
     """Visible text of a window via UI Automation (read-only)."""
     from pywinauto import Desktop
 
+    _com_thread()
     hwnd, title = find_window(name)
     window = Desktop(backend="uia").window(handle=hwnd)
     lines, last, total = [], None, 0
@@ -276,6 +283,7 @@ def read_window_text(name, max_chars=4000, max_elements=1500):
 def type_action(item):
     from pywinauto import Desktop
 
+    _com_thread()
     hwnd, title = find_window(item["window"])
     window = Desktop(backend="uia").window(handle=hwnd)
     window.set_focus()

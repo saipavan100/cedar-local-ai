@@ -39,7 +39,7 @@ ollama_client = OllamaClient()
 # -- Health ------------------------------------------------------------
 
 @app.get("/health")
-async def health_check():
+def health_check():
     try:
         models = ollama_client.list_models()
         return {"status": "healthy", "ollama": "connected", "models": len(models.get("models", []))}
@@ -59,7 +59,7 @@ class GenerateResponse(BaseModel):
     done: bool
 
 @app.post("/generate", response_model=GenerateResponse)
-async def generate(req: GenerateRequest):
+def generate(req: GenerateRequest):
     try:
         if req.model:
             client = OllamaClient(model=req.model)
@@ -101,17 +101,17 @@ class MemoryDecisionRequest(BaseModel):
 
 
 @app.post("/conversations")
-async def create_conversation(req: ConversationCreateRequest):
+def create_conversation(req: ConversationCreateRequest):
     return memory_manager.create_conversation(req.title or "New conversation")
 
 
 @app.get("/conversations")
-async def list_conversations():
+def list_conversations():
     return memory_manager.list_conversations()
 
 
 @app.get("/conversations/{conversation_id}")
-async def get_conversation(conversation_id: str):
+def get_conversation(conversation_id: str):
     result = memory_manager.get_conversation(conversation_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -119,7 +119,7 @@ async def get_conversation(conversation_id: str):
 
 
 @app.post("/conversations/{conversation_id}/messages")
-async def send_conversation_message(conversation_id: str, req: ChatMessageRequest,
+def send_conversation_message(conversation_id: str, req: ChatMessageRequest,
                                     authorization: str = Header(default="")):
     # Chat can trigger actions (immediately in Auto mode), so it needs the signed-in session.
     approvals.authorize(authorization)
@@ -147,7 +147,7 @@ async def send_conversation_message(conversation_id: str, req: ChatMessageReques
 
 
 @app.post("/memory/proposals")
-async def create_memory_proposal(req: MemoryProposalRequest):
+def create_memory_proposal(req: MemoryProposalRequest):
     try:
         proposal_id = memory_manager.propose_memory(
             req.content, req.category or "project", req.source_conversation_id
@@ -160,7 +160,7 @@ async def create_memory_proposal(req: MemoryProposalRequest):
 
 
 @app.get("/memory/proposals")
-async def get_memory_proposals(status: str = "pending"):
+def get_memory_proposals(status: str = "pending"):
     try:
         return memory_manager.list_proposals(status)
     except ValueError as exc:
@@ -168,7 +168,7 @@ async def get_memory_proposals(status: str = "pending"):
 
 
 @app.post("/memory/proposals/{proposal_id}/decision")
-async def decide_memory_proposal(proposal_id: int, req: MemoryDecisionRequest):
+def decide_memory_proposal(proposal_id: int, req: MemoryDecisionRequest):
     try:
         return memory_manager.decide_proposal(proposal_id, req.approved)
     except KeyError as exc:
@@ -176,13 +176,13 @@ async def decide_memory_proposal(proposal_id: int, req: MemoryDecisionRequest):
 
 
 @app.get("/memory/facts")
-async def get_memory_facts():
+def get_memory_facts():
     return memory_manager.list_facts()
 
 
 
 @app.post("/conversations/{conversation_id}/memory/suggest")
-async def suggest_conversation_memories(conversation_id: str):
+def suggest_conversation_memories(conversation_id: str):
     conversation = memory_manager.get_conversation(conversation_id)
 
     if conversation is None:

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#101014">
     <title>Cedar AI Studio</title>
-    <link rel="stylesheet" href="/static/styles.css?v=modes-20261213">
+    <link rel="stylesheet" href="/static/styles.css?v=cedar-green-2">
 </head>
 <body>
 <div class="app">
@@ -26,19 +26,20 @@
 
         <div class="side-label memory-heading">MEMORY</div>
         <section class="memory-panel">
-            <button id="suggestMemories" class="memory-suggest" disabled>
-                + Suggest memories
+            <button id="suggestMemories" class="memory-suggest" disabled
+                title="Cedar reads the open conversation and proposes facts to remember">
+                + Find facts to remember
             </button>
             <div id="memoryStatus" class="memory-status">
-                Select a conversation to suggest memories.
+                Open a conversation, then Cedar can propose facts to remember in every chat.
             </div>
 
-            <div class="memory-subheading">PENDING APPROVAL</div>
+            <div class="memory-subheading">WAITING FOR YOU</div>
             <div id="pendingMemories" class="memory-list">
                 <span class="memory-empty">No pending suggestions.</span>
             </div>
 
-            <div class="memory-subheading">APPROVED FACTS</div>
+            <div class="memory-subheading">REMEMBERED</div>
             <div id="approvedMemories" class="memory-list">
                 <span class="memory-empty">Loading approved facts...</span>
             </div>
@@ -79,25 +80,26 @@
         <section id="chat" class="chat">
             <div id="welcome" class="welcome">
                 <div class="welcome-icon">C</div>
-                <div class="welcome-kicker">YOUR PRIVATE AI ASSISTANT</div>
-                <h1>Build something great.</h1>
-                <p>Your local AI coding assistant is ready.</p>
+                <div class="welcome-kicker">YOUR PRIVATE AI ON THIS LAPTOP</div>
+                <h1>What should I do?</h1>
+                <p>Ask anything, or tell me to open apps, search, type or read windows.</p>
 
                 <div class="suggestions">
-                    <button class="suggestion"
-                        data-prompt="Explain Docker containers with a real-world example.">
-                        <strong> &nbsp; Learn Docker</strong>
-                        <span>Understand containers simply</span>
+                    <button class="suggestion" data-prompt="Open Outlook">
+                        <strong>Open Outlook</strong>
+                        <span>Launch any installed app</span>
                     </button>
-                    <button class="suggestion"
-                        data-prompt="Explain how a CI/CD pipeline works.">
-                        <strong> &nbsp; Explore DevOps</strong>
-                        <span>Understand CI/CD pipelines</span>
+                    <button class="suggestion" data-prompt="Find lofi music on YouTube in Brave">
+                        <strong>Play some music</strong>
+                        <span>Search YouTube in Brave</span>
                     </button>
-                    <button class="suggestion"
-                        data-prompt="Help me write a Python program to organize files.">
-                        <strong> &nbsp; Write code</strong>
-                        <span>Start a coding task</span>
+                    <button class="suggestion" data-prompt="Which windows are open on my screen?">
+                        <strong>What's open?</strong>
+                        <span>List and read windows</span>
+                    </button>
+                    <button class="suggestion" data-prompt="Write a Python function that removes duplicate lines from a file.">
+                        <strong>Write code</strong>
+                        <span>Answers stay in the chat</span>
                     </button>
                 </div>
             </div>
@@ -166,7 +168,7 @@ window.cedarAuthReady = fetch("/auth/status", {credentials: "same-origin"})
         return false;
     });
 </script>
-<script src="/static/script.js?v=modes-20261213" defer></script>
+<script src="/static/script.js?v=cedar-green-20261213" defer></script>
 <script id="cedar-central-login-repair">
 (function () {
     "use strict";

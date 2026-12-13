@@ -18,7 +18,7 @@ function addMessage(role, content) {
     if (role === "assistant") {
         const label = document.createElement("div");
         label.className = "message-role";
-        label.textContent = "QWEN | LOCAL AI";
+        label.textContent = "CEDAR";
         wrapper.appendChild(label);
     }
 
@@ -317,7 +317,7 @@ if (suggestMemoriesButton) {
         if (!activeConversationId || busy) return;
 
         suggestMemoriesButton.disabled = true;
-        memoryStatus.textContent = "Qwen is reviewing this conversation...";
+        memoryStatus.textContent = "Reading this conversation (this can take a few minutes on CPU)...";
 
         try {
             const result = await apiRequest(
