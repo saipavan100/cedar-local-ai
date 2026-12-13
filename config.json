@@ -1,0 +1,46 @@
+{
+  "ollama": {
+    "host": "http://localhost:11434",
+    "model": "qwen2.5-coder:3b-instruct-q4_k_m",
+    "timeout": 120
+  },
+  "api": {
+    "host": "127.0.0.1",
+    "port": 8080
+  },
+  "workspace": {
+    "root": "C:\\LocalAI\\workspace",
+    "allowed_dirs": [
+      "C:\\LocalAI\\workspace",
+      "C:\\LocalAI\\docs",
+      "C:\\LocalAI\\scripts"
+    ]
+  },
+  "security": {
+    "read_only_mode": true,
+    "require_approval_for_write": true,
+    "allowed_commands": [
+      "python",
+      "pip",
+      "git",
+      "docker",
+      "pytest",
+      "npm",
+      "node",
+      "dotnet",
+      "mvn",
+      "gradle"
+    ]
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "C:\\LocalAI\\logs\\localai.log",
+    "max_size_mb": 10,
+    "backup_count": 5
+  },
+  "performance": {
+    "max_context_tokens": 8192,
+    "temperature": 0.2,
+    "top_p": 0.9
+  }
+}

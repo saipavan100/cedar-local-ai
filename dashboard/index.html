@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#101014">
+    <title>Cedar AI Studio</title>
+    <link rel="stylesheet" href="/static/styles.css?v=cedar2026">
+</head>
+<body>
+<div class="app">
+
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-icon">C</div>
+            <div>
+                <h2>CEDAR</h2>
+                <span>Private AI workspace</span>
+            </div>
+        </div>
+
+        <button id="newChat" class="new-chat">+  New conversation</button>
+
+        <div class="side-label">WORKSPACE</div>
+        <div class="nav-item active"> &nbsp; Chat</div>
+        <div class="nav-item disabled"> &nbsp; Agents <small>Coming soon</small></div>
+        <div class="nav-item disabled"> &nbsp; Files <small>Coming soon</small></div>
+
+        <div class="side-label conversation-heading">CONVERSATIONS</div>
+        <div id="conversationList" class="conversation-list"></div>
+
+        <div class="side-label memory-heading">MEMORY</div>
+        <section class="memory-panel">
+            <button id="suggestMemories" class="memory-suggest" disabled>
+                + Suggest memories
+            </button>
+            <div id="memoryStatus" class="memory-status">
+                Select a conversation to suggest memories.
+            </div>
+
+            <div class="memory-subheading">PENDING APPROVAL</div>
+            <div id="pendingMemories" class="memory-list">
+                <span class="memory-empty">No pending suggestions.</span>
+            </div>
+
+            <div class="memory-subheading">APPROVED FACTS</div>
+            <div id="approvedMemories" class="memory-list">
+                <span class="memory-empty">Loading approved facts...</span>
+            </div>
+        </section>
+
+        <div class="sidebar-bottom">
+            <div class="connection">
+                <span class="dot"></span>
+                <div>
+                    <strong>Local runtime</strong>
+                    <small>Ollama | Connected</small>
+                </div>
+            </div>
+            <div class="privacy">Your prompts stay on this machine.</div>
+        </div>
+    </aside>
+
+    <main class="main">
+        <header class="topbar">
+            <div>
+                <span class="eyebrow">CEDAR / WORKSPACE</span>
+                <h3 id="conversationTitle">New conversation</h3>
+            </div>
+            <div class="model-pill">
+                <span class="dot"></span>
+                Qwen 2.5 Coder | 3B
+            </div>
+        </header>
+
+        <section id="chat" class="chat">
+            <div id="welcome" class="welcome">
+                <div class="welcome-icon">C</div>
+                <div class="welcome-kicker">YOUR PRIVATE AI ASSISTANT</div>
+                <h1>Build something great.</h1>
+                <p>Your local AI coding assistant is ready.</p>
+
+                <div class="suggestions">
+                    <button class="suggestion"
+                        data-prompt="Explain Docker containers with a real-world example.">
+                        <strong> &nbsp; Learn Docker</strong>
+                        <span>Understand containers simply</span>
+                    </button>
+                    <button class="suggestion"
+                        data-prompt="Explain how a CI/CD pipeline works.">
+                        <strong> &nbsp; Explore DevOps</strong>
+                        <span>Understand CI/CD pipelines</span>
+                    </button>
+                    <button class="suggestion"
+                        data-prompt="Help me write a Python program to organize files.">
+                        <strong> &nbsp; Write code</strong>
+                        <span>Start a coding task</span>
+                    </button>
+                </div>
+            </div>
+            <div id="messages" class="messages"></div>
+        </section>
+
+        <footer class="composer-area">
+            <div class="composer">
+                <textarea id="prompt" rows="1"
+                    placeholder="Message Cedar..."></textarea>
+                <div class="composer-bottom">
+                    <span>Enter to send | Shift + Enter for new line</span>
+                    <button id="send" class="send-button"
+                        aria-label="Send message">Send</button>
+                </div>
+            </div>
+            <p class="disclaimer">
+                Local model responses can make mistakes. Verify important code before running it.
+            </p>
+        </footer>
+    </main>
+
+    <aside class="approval-sidebar">
+        <div class="approval-header">
+            <div>
+                <span class="eyebrow">CONTROL CENTER</span>
+                <h2>Approvals</h2>
+            </div>
+            <div class="approval-indicator">LIVE</div>
+        </div>
+
+        <section class="approval-section" id="desktopAutomationPanel">
+            <div class="section-heading">
+                <div class="section-icon desktop-icon"></div>
+                <div>
+                    <h3>Desktop automation</h3>
+                    <p>App and website launches</p>
+                </div>
+            </div>
+
+            <div class="approval-info">
+                Review each request before Cedar opens an application or website.
+            </div>
+
+            <button id="desktopRefresh" class="refresh-button">
+                Refresh Refresh requests
+            </button>
+
+            <div id="desktopStatus" class="approval-status">
+                Waiting for approval requests.
+            </div>
+
+            <div id="desktopPendingList" class="approval-list">
+                <div class="empty-approval">
+                    <span></span>
+                    <strong>No pending actions</strong>
+                    <small>New requests will appear here.</small>
+                </div>
+            </div>
+        </section>
+
+        <section class="approval-section" id="fileApprovalPanel">
+            <div class="section-heading">
+                <div class="section-icon file-icon"></div>
+                <div>
+                    <h3>Workspace files</h3>
+                    <p>File write approvals</p>
+                </div>
+            </div>
+
+            <input id="fileApiKey" type="password" autocomplete="off"
+                placeholder="File API key" aria-label="File API key">
+
+            <button id="fileConnect" class="connect-button">
+                Connect to file tools
+            </button>
+
+            <button id="fileRefresh" class="refresh-button">
+                Refresh Refresh file approvals
+            </button>
+
+            <div id="fileApprovalStatus" class="approval-status">
+                File tools disconnected.
+            </div>
+
+            <div id="filePendingList" class="approval-list">
+                <div class="empty-approval">
+                    <span></span>
+                    <strong>No file requests shown</strong>
+                    <small>Connect to view pending approvals.</small>
+                </div>
+            </div>
+        </section>
+
+        <div class="approval-footer">
+            <span class="security-dot"></span>
+            <div>
+                <strong>Human approval enabled</strong>
+                <small>Actions require your confirmation.</small>
+            </div>
+        </div>
+    </aside>
+
+</div>
+
+<script>
+window.cedarAuthenticated = false;
+window.cedarAuthReady = fetch("/auth/status", {credentials: "same-origin"})
+    .then(response => response.ok ? response.json() : {authenticated: false})
+    .then(result => {
+        window.cedarAuthenticated = !!result.authenticated;
+        return window.cedarAuthenticated;
+    })
+    .catch(() => {
+        window.cedarAuthenticated = false;
+        return false;
+    });
+</script>
+<script src="/static/script.js?v=persistent-session-20261212" defer></script>
+<script id="cedar-central-login-repair">
+(function () {
+    "use strict";
+
+    function cedarSetupLogin() {
+        const topbar = document.querySelector(".topbar");
+        if (!topbar) {
+            console.error("Cedar login: .topbar was not found.");
+            return;
+        }
+
+        let panel = document.getElementById("cedar-session-controls");
+        if (!panel) {
+            panel = document.createElement("div");
+            panel.id = "cedar-session-controls";
+            panel.innerHTML =
+                '<input id="cedar-session-key" type="password" ' +
+                'autocomplete="current-password" placeholder="Cedar API key" ' +
+                'aria-label="Cedar API key">' +
+                '<button id="cedar-session-login" type="button">Sign in</button>' +
+                '<span id="cedar-session-status" role="status">Not authenticated</span>';
+            topbar.appendChild(panel);
+        }
+
+        const keyInput = document.getElementById("cedar-session-key");
+        const loginButton = document.getElementById("cedar-session-login");
+        const status = document.getElementById("cedar-session-status");
+
+        function setAuthenticated(value) {
+            window.cedarAuthenticated = !!value;
+            status.textContent = value ? "Authenticated" : "Not authenticated";
+            if (keyInput) keyInput.hidden = !!value;
+            if (loginButton) loginButton.hidden = !!value;
+
+            if (value) {
+                window.dispatchEvent(new Event("cedar-authenticated"));
+            }
+        }
+
+        async function checkSession() {
+            try {
+                const response = await fetch("/auth/status", {
+                    method: "GET",
+                    credentials: "same-origin",
+                    cache: "no-store"
+                });
+                if (!response.ok) {
+                    setAuthenticated(false);
+                    return;
+                }
+                const data = await response.json();
+                setAuthenticated(data.authenticated === true);
+            } catch (error) {
+                setAuthenticated(false);
+                status.textContent = "Cannot reach Cedar";
+                console.error("Cedar session check failed:", error);
+            }
+        }
+
+        async function signIn() {
+            const apiKey = keyInput.value.trim();
+            if (!apiKey) {
+                status.textContent = "Enter your Cedar API key";
+                keyInput.focus();
+                return;
+            }
+
+            loginButton.disabled = true;
+            status.textContent = "Signing in...";
+
+            try {
+                const response = await fetch("/auth/login", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ api_key: apiKey })
+                });
+
+                const data = await response.json().catch(() => ({}));
+
+                if (!response.ok || data.authenticated !== true) {
+                    setAuthenticated(false);
+                    status.textContent = data.detail || "Sign in failed";
+                    return;
+                }
+
+                keyInput.value = "";
+                setAuthenticated(true);
+            } catch (error) {
+                setAuthenticated(false);
+                status.textContent = "Cannot reach Cedar";
+                console.error("Cedar login failed:", error);
+            } finally {
+                loginButton.disabled = false;
+            }
+        }
+
+        loginButton.addEventListener("click", signIn);
+        keyInput.addEventListener("keydown", function (event) {
+            if (event.key === "Enter") signIn();
+        });
+
+        checkSession();
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", cedarSetupLogin);
+    } else {
+        cedarSetupLogin();
+    }
+})();
+</script>
+</body>
+</html>
