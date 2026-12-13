@@ -9,6 +9,8 @@ function Log($Message) {
     Add-Content -Path $Log -Value ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message)
 }
 
+Log "Startup triggered (user: $env:USERNAME)."
+
 $OllamaExe = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama.exe"
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
 

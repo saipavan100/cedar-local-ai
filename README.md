@@ -1,85 +1,63 @@
-# Local AI Coding Assistant
+# Cedar — personal local AI assistant
 
-A complete local AI coding & automation assistant running entirely offline on Windows.
+Cedar runs a local LLM (via Ollama) on this laptop and wraps it with tools so it
+can act on the computer — open apps, browse, work with files — with every action
+gated by your approval. Fully offline model, services bound to `127.0.0.1` only.
 
-## Quick Start
+**Goal:** an agent that understands free-form requests and picks the right tool
+itself (no hard-coded phrases), similar to how Claude Code operates a machine.
 
-1. Run `.\start-local-ai.ps1` — starts Ollama + FastAPI at http://127.0.0.1:8080
-2. Interactive coding via Python REPL or VS Code integration
-3. Agent APIs available at http://127.0.0.1:8080/docs
+## Run it
 
-## Components
+| What | How |
+|---|---|
+| Start (Ollama + API, opens dashboard) | `.\Start-Cedar.ps1` |
+| Dashboard | http://127.0.0.1:8080/ (also `/dashboard`) |
+| API docs | http://127.0.0.1:8080/docs |
+| Health | `.\health-check.ps1` |
+| Stop | `.\stop-local-ai.ps1` |
+| Auto-start on sign-in, unlock, wake | `.\scripts\Register-CedarTask.ps1` (once) |
+| Tests | `.\.venv\Scripts\python.exe -m pytest -q tests` |
 
-- **Ollama**: Model server (qwen2.5-coder:3b-instruct-q4_k_m, ~1.9GB)
-- **Python app**: FastAPI + Ollama client wrapper
-- **Agents**:
-  - CodingAgent — code explanation, bug fixes, test generation
-  - FileAgent — workspace file management with approval gates
-  - SystemAgent — allowlisted dev commands only
-  - DevOpsAgent — Docker/K8s/CI/Terraform generation
-  - BrowserAgent — Playwright-based navigation (guarded)
-- **Security**: Read-only by default, command allowlist, audit logging
+Startup log: `data\startup.log`. API logs: `data\server.out.log`, `data\server.err.log`.
+Dashboard login uses the key in `data\api_auth_key.txt`.
 
-## PHASES COMPLETED
+## Layout
 
-| # | Phase | Status |
-|---|-------|--------|
-| 1 | Hardware inspection | Done (i5-1135G7, 4c/8t, 20GB RAM, Iris Xe, Win11 x64) |
-| 2+3+4 | Ollama + model + inference test | Done |
-| 5 | Python venv + deps | Done |
-| 6-11 | Project structure, agents, API | Done |
-| 12 | Tests + benchmarks | See below |
-| 13 | Docs + scripts | see below |
+```
+api/server.py            FastAPI app: dashboard, chat, memory, /generate, /health
+api/ollama_client.py     Ollama wrapper (refuses non-local hosts)
+api/local_auth.py        Cookie login for the dashboard; protects action routes
+memory/manager.py        SQLite chats, rolling summaries, user-approved facts (data/memory.db)
+skills/                  SKILL.md reference notes injected into prompts
+agents/secure_file_tools.py    Read/write inside workspace/, writes need approval
+agents/desktop_automation.py   Launch allow-listed apps, needs approval
+agents/browser_automation.py   Browser task queue, needs approval
+agents/browser_agent.py        Playwright runner with URL safety guard
+tools/security.py        Audit log + command allowlist helpers
+dashboard/               Single-page UI
+config.json              Model, workspace, security settings (the only config file)
+```
 
-## TEST 1-10 STATUS
+Not tracked by git: `data/` (keys, chats, audit logs), `logs/`, `workspace/`,
+`archive/` (old phase backups and reports), `vendor/`.
 
-| # | Test | Result |
-|---|------|--------|
-| 1 | Explain Python function | PASS |
-| 2 | Generate Java program | PASS |
-| 3 | Bug identification in Python | PASS |
-| 4 | Dockerfile generation | PASS |
-| 5 | Explain K8s Deployment YAML | PASS |
-| 6 | File agent list files | PASS |
-| 7 | File agent create folder w/ approval | PASS |
-| 8 | Unauthorized directory blocked | PASS |
-| 9 | Arbitrary PowerShell blocked | PASS |
-| 10 | No external model API used | PASS |
+## Model
 
-All 10 tests PASSED.
+`qwen2.5-coder:3b-instruct-q4_k_m` (3.1B, Q4_K_M, 1.8 GB), CPU-only on
+i5-1135G7 / 20 GB RAM. Short reply ≈ 1.3 s; ~70-word reply ≈ 12 s.
 
-## PERFORMANCE
+## Current limits (roadmap)
 
-| Metric | Value |
-|--------|-------|
-| Model | qwen2.5-coder:3b-instruct-q4_k_m |
-| Quantization | Q4_K_M |
-| Size | 1.9GB |
-| Avg latency (single word) | ~1.3s |
-| Context | 8192 tokens |
-| Temperature | 0.2 |
-| Top-p | 0.9 |
+- Tool choice is still regex-based in `agents/*_automation.py` (`prepare_from_chat`).
+  Next: tool registry + Ollama native tool-calling loop so the model chooses tools.
+- Planned tools: app launch from Start-menu discovery, Brave/default browser,
+  window typing/clicking (pywinauto), local Outlook mail (pywin32).
 
-## SCRIPTS
+## Security
 
-- `start-local-ai.ps1` — starts Ollama + API
-- `stop-local-ai.ps1` — stops all processes
-- `health-check.ps1` — pings API + model list
-
-## SECURITY
-
-- Read-only mode by default (all writes need approve=True)
-- Command allowlist: python, pip, git, docker, pytest, npm, node, dotnet, mvn, gradle
-- Audit log at `C:\LocalAI\logs\audit.log`
-- No browser credential/cookie access
-- Services bound to localhost only
-
-## TROUBLESHOOTING
-
-- If `ollama` not found: prepend `C:\Users\Venkata Sai Pavan\AppData\Local\Programs\Ollama` to PATH
-- If Python module import fails: ensure working dir is `C:\LocalAI` and `PYTHONPATH` is set
-- If agent denied access: check `_is_allowed` logic in FileAgent
-
-## License
-
-MIT — local use only. No external API keys or cloud dependencies.
+- API and Ollama listen on `127.0.0.1` only.
+- File access confined to `workspace/`; writes, app launches and browser tasks
+  need an approval from the logged-in dashboard.
+- Browser guard blocks local/private hosts, embedded credentials, login/bank/checkout pages.
+- Audit logs in `data/*.jsonl` and `logs/audit.log`.

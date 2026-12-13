@@ -1,10 +1,7 @@
-ollama
+﻿ollama
 pydantic
-requests
-python-dotenv
 fastapi
 uvicorn
-rich
 pytest
-playwright
 httpx
+playwright

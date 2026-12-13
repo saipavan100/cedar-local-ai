@@ -1,5 +1,5 @@
-﻿#!/usr/bin/env python3
-"""Skill Manager â€” enumerate, list, search, load, explain, reject, record usage of skills.
+#!/usr/bin/env python3
+"""Skill Manager - enumerate, list, search, load, explain, reject, record usage of skills.
 
 Phase 2: Creates a registry-driven manager that reads all SKILL.md files
 from the skills/ directory and provides CLI-like operations.
@@ -134,7 +134,7 @@ def list_skills() -> None:
     for category, catskills in sorted(by_category.items()):
         print(f"--- {category} ---")
         for s in catskills:
-            mapping_str = f" â†’ {s['agent_mapping']}" if s["agent_mapping"] else ""
+            mapping_str = f" -> {s['agent_mapping']}" if s["agent_mapping"] else ""
             print(f"  [x] {s['name']}{mapping_str}")
             print(f"      {s['description']}")
         print()
@@ -179,7 +179,7 @@ def record_usage(skill_name: str) -> None:
     with open(usage_log, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
 
-    print(f"âœ“ Recorded usage: {skill_name}")
+    print(f"OK: Recorded usage: {skill_name}")
 
 
 
@@ -256,7 +256,7 @@ def main() -> int:
         else:
             print(f"\nFound {len(matches)} skill(s) matching '{term}':")
             for m in matches:
-                mapping_str = f" â†’ {m['agent_mapping']}" if m["agent_mapping"] else ""
+                mapping_str = f" -> {m['agent_mapping']}" if m["agent_mapping"] else ""
                 print(f"  - {m['name']}{mapping_str}: {m['description']}")
     elif command == "explain":
         if len(sys.argv) < 3:
