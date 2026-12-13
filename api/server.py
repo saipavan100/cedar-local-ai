@@ -194,13 +194,13 @@ def suggest_conversation_memories(conversation_id: str):
 
     # Keep the prompt compact for the local 3B model.
     transcript = []
-    for message in messages[-30:]:
+    for message in messages[-12:]:  # CPU-sized: whole prompt stays well under the 8k context
         role = message.get("role", "")
         content = message.get("content", "")
         if role in ("user", "assistant") and isinstance(content, str):
             transcript.append({
                 "role": role,
-                "content": content[:1200]
+                "content": content[:600]
             })
 
     summary = conversation.get("summary")
@@ -225,7 +225,7 @@ Rules:
 - If nothing is worth remembering, return {{"memories":[]}}.
 
 Conversation summary:
-{summary_text[:3000]}
+{summary_text[:1500]}
 
 Conversation messages:
 {json.dumps(transcript, ensure_ascii=False)}
