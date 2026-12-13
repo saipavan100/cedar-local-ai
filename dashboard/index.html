@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#101014">
     <title>Cedar AI Studio</title>
-    <link rel="stylesheet" href="/static/styles.css?v=cedar2026">
+    <link rel="stylesheet" href="/static/styles.css?v=modes-20261213">
 </head>
 <body>
 <div class="app">
@@ -20,11 +20,6 @@
         </div>
 
         <button id="newChat" class="new-chat">+  New conversation</button>
-
-        <div class="side-label">WORKSPACE</div>
-        <div class="nav-item active"> &nbsp; Chat</div>
-        <div class="nav-item disabled"> &nbsp; Agents <small>Coming soon</small></div>
-        <div class="nav-item disabled"> &nbsp; Files <small>Coming soon</small></div>
 
         <div class="side-label conversation-heading">CONVERSATIONS</div>
         <div id="conversationList" class="conversation-list"></div>
@@ -71,6 +66,14 @@
                 <span class="dot"></span>
                 Qwen 2.5 Coder | 3B
             </div>
+            <label class="mode-picker" title="Manual: approve each action. Auto: actions run immediately. Plan: read and plan only.">
+                Mode
+                <select id="modeSelect" aria-label="Cedar mode">
+                    <option value="manual">Manual</option>
+                    <option value="auto">Auto</option>
+                    <option value="plan">Plan</option>
+                </select>
+            </label>
         </header>
 
         <section id="chat" class="chat">
@@ -105,14 +108,11 @@
             <div class="composer">
                 <textarea id="prompt" rows="1"
                     placeholder="Message Cedar..."></textarea>
-                <div class="composer-bottom">
-                    <span>Enter to send | Shift + Enter for new line</span>
-                    <button id="send" class="send-button"
-                        aria-label="Send message">Send</button>
-                </div>
+                <button id="send" class="send-button"
+                    aria-label="Send message">Send</button>
             </div>
             <p class="disclaimer">
-                Local model responses can make mistakes. Verify important code before running it.
+                Enter to send · Shift + Enter for a new line · Local model responses can make mistakes.
             </p>
         </footer>
     </main>
@@ -126,74 +126,27 @@
             <div class="approval-indicator">LIVE</div>
         </div>
 
-        <section class="approval-section" id="desktopAutomationPanel">
+        <section class="approval-section" id="approvalPanel">
             <div class="section-heading">
                 <div class="section-icon desktop-icon"></div>
                 <div>
-                    <h3>Desktop automation</h3>
-                    <p>App and website launches</p>
+                    <h3>Pending actions</h3>
+                    <p>Apps, typing, websites and file writes</p>
                 </div>
             </div>
 
-            <div class="approval-info">
-                Review each request before Cedar opens an application or website.
+            <div id="approvalStatus" class="approval-status">
+                Sign in to see pending actions.
             </div>
 
-            <button id="desktopRefresh" class="refresh-button">
-                Refresh Refresh requests
-            </button>
-
-            <div id="desktopStatus" class="approval-status">
-                Waiting for approval requests.
-            </div>
-
-            <div id="desktopPendingList" class="approval-list">
-                <div class="empty-approval">
-                    <span></span>
-                    <strong>No pending actions</strong>
-                    <small>New requests will appear here.</small>
-                </div>
-            </div>
-        </section>
-
-        <section class="approval-section" id="fileApprovalPanel">
-            <div class="section-heading">
-                <div class="section-icon file-icon"></div>
-                <div>
-                    <h3>Workspace files</h3>
-                    <p>File write approvals</p>
-                </div>
-            </div>
-
-            <input id="fileApiKey" type="password" autocomplete="off"
-                placeholder="File API key" aria-label="File API key">
-
-            <button id="fileConnect" class="connect-button">
-                Connect to file tools
-            </button>
-
-            <button id="fileRefresh" class="refresh-button">
-                Refresh Refresh file approvals
-            </button>
-
-            <div id="fileApprovalStatus" class="approval-status">
-                File tools disconnected.
-            </div>
-
-            <div id="filePendingList" class="approval-list">
-                <div class="empty-approval">
-                    <span></span>
-                    <strong>No file requests shown</strong>
-                    <small>Connect to view pending approvals.</small>
-                </div>
-            </div>
+            <div id="approvalList" class="approval-list"></div>
         </section>
 
         <div class="approval-footer">
             <span class="security-dot"></span>
             <div>
-                <strong>Human approval enabled</strong>
-                <small>Actions require your confirmation.</small>
+                <strong id="modeFooterTitle">Manual mode</strong>
+                <small id="modeFooterText">Every action waits for your approval.</small>
             </div>
         </div>
     </aside>
@@ -213,7 +166,7 @@ window.cedarAuthReady = fetch("/auth/status", {credentials: "same-origin"})
         return false;
     });
 </script>
-<script src="/static/script.js?v=persistent-session-20261212" defer></script>
+<script src="/static/script.js?v=modes-20261213" defer></script>
 <script id="cedar-central-login-repair">
 (function () {
     "use strict";
@@ -244,7 +197,8 @@ window.cedarAuthReady = fetch("/auth/status", {credentials: "same-origin"})
 
         function setAuthenticated(value) {
             window.cedarAuthenticated = !!value;
-            status.textContent = value ? "Authenticated" : "Not authenticated";
+            status.textContent = value ? "Signed in" : "Not signed in";
+            status.dataset.ok = value ? "1" : "0";
             if (keyInput) keyInput.hidden = !!value;
             if (loginButton) loginButton.hidden = !!value;
 

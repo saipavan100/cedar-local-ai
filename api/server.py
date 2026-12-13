@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
@@ -11,7 +11,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.ollama_client import OllamaClient
+from agents import approvals
 from agents.agent_loop import run_agent
+from agents.approvals import register_routes as register_approval_routes
 
 app = FastAPI(title="LocalAI Dashboard", version="0.1.0")
 from api.local_auth import install_auth
@@ -117,14 +119,18 @@ async def get_conversation(conversation_id: str):
 
 
 @app.post("/conversations/{conversation_id}/messages")
-async def send_conversation_message(conversation_id: str, req: ChatMessageRequest):
+async def send_conversation_message(conversation_id: str, req: ChatMessageRequest,
+                                    authorization: str = Header(default="")):
+    # Chat can trigger actions (immediately in Auto mode), so it needs the signed-in session.
+    approvals.authorize(authorization)
     try:
         memory_manager.add_message(conversation_id, "user", req.content)
 
         # The model decides whether to answer or call tools (agents/tools.py).
         # A smaller context keeps CPU prompt processing fast on the 3B model.
         context = memory_manager.build_context(conversation_id, max_chars=12000)
-        run = run_agent(ollama_client, req.content, context)
+        mode = approvals.get_mode()
+        run = run_agent(ollama_client, req.content, context, mode=mode)
         answer = run["answer"] or "(The model returned no text.)"
         memory_manager.add_message(conversation_id, "assistant", answer)
         try:
@@ -133,7 +139,7 @@ async def send_conversation_message(conversation_id: str, req: ChatMessageReques
             # A summarization failure must not discard a successful chat response.
             pass
         return {"response": answer, "model": ollama_client.model,
-                "conversation_id": conversation_id, "steps": run["steps"]}
+                "conversation_id": conversation_id, "steps": run["steps"], "mode": mode}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:
@@ -328,11 +334,8 @@ from agents.secure_file_tools import register_routes as register_secure_file_rou
 register_secure_file_routes(app)
 
 
-# Cedar controlled desktop automation
-from agents.desktop_automation import register_routes as register_desktop_routes
-register_desktop_routes(app)
-from agents.browser_automation import register_routes as register_browser_routes
-register_browser_routes(app)
+# One approval queue for all actions, and the Manual / Auto / Plan mode
+register_approval_routes(app)
 
 if __name__ == "__main__":
     import uvicorn

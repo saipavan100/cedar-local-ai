@@ -2128,3 +2128,31 @@ textarea::placeholder {
     }
 }
 /* END CEDAR_LOGIN_SEND_LAYOUT_FIX */
+
+/* Mode picker and in-chat action steps */
+.mode-picker { display: flex; align-items: center; gap: 8px; margin-left: 12px; font-size: 12px; color: #a9a9b8; }
+.mode-picker select { background: #202027; color: #fff; border: 1px solid #3a3a48; border-radius: 8px; padding: 6px 10px; }
+body[data-mode="auto"] .mode-picker select { border-color: #e0a030; color: #ffcf70; }
+body[data-mode="plan"] .mode-picker select { border-color: #4a90e2; color: #9cc8ff; }
+.step-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; white-space: normal; }
+.step-line { font-size: 12px; color: #a9a9b8; }
+.approval-card { margin-top: 4px; }
+
+/* CEDAR UI FIX 2026-12-13: composer, header, session status (last block wins) */
+.composer { align-items: center !important; }
+.composer #prompt { min-height: 24px; max-height: 150px; resize: none; }
+.composer button#send {
+    flex: 0 0 64px; width: 64px; min-width: 64px; max-width: 64px;
+    height: 40px; min-height: 40px; font-size: 13px !important; font-weight: 650;
+    border-radius: 10px !important;
+}
+.disclaimer { text-align: center; margin-top: 8px; }
+.topbar { justify-content: flex-start !important; }
+.topbar .model-pill { margin-left: auto; }
+#cedar-session-controls { margin-left: 12px; }
+#cedar-session-status {
+    font-size: 11px; color: #65ddb0; padding: 5px 10px; border-radius: 20px;
+    border: 1px solid #245b4b; background: #142b25; white-space: nowrap;
+}
+.conversation-heading { margin-top: 18px !important; }
+#cedar-session-status[data-ok="0"] { color: #c9c9d4; border-color: #3a3a48; background: #202027; }

@@ -1,22 +1,18 @@
 
-"""Cedar controlled desktop launcher. Actions require authenticated approval."""
+"""Desktop actions: launch apps, read windows, type text. Actions go through agents/approvals.py."""
 import difflib
 import ipaddress
 import json
 import re
-import secrets
 import shutil
 import subprocess
-import threading
 import time
-import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from agents import approvals
+
 ROOT = Path(r"C:\LocalAI")
-KEY_FILE = ROOT / "data" / "api_auth_key.txt"
-AUDIT_FILE = ROOT / "data" / "desktop_automation_audit.jsonl"
 
 APP_PATHS = {
     "vscode": [
@@ -61,23 +57,6 @@ ALIASES = {
     "brave": "brave",
     "brave browser": "brave",
 }
-
-LOCK = threading.Lock()
-PENDING = {}
-TTL_SECONDS = 300
-
-
-def audit(action, details, outcome):
-    AUDIT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    entry = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "action": action,
-        "details": str(details)[:500],
-        "outcome": outcome,
-    }
-    with AUDIT_FILE.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(entry) + "\n")
-
 
 def validate_url(url):
     if not isinstance(url, str) or len(url) > 2048:
@@ -336,142 +315,21 @@ def normalize_app(name):
     return key
 
 
-def _queue(item, label):
-    with LOCK:
-        # Remove expired approvals and cap outstanding requests.
-        now = time.monotonic()
-        for key in list(PENDING):
-            if PENDING[key]["expires"] <= now:
-                PENDING.pop(key, None)
-
-        if len(PENDING) >= 20:
-            raise ValueError("There are already 20 pending desktop actions. Review them first.")
-
-        action_id = uuid.uuid4().hex
-        PENDING[action_id] = {**item, "label": label, "expires": now + TTL_SECONDS}
-
-    audit("prepare", label, "awaiting_user_approval")
-    return {
-        "status": "awaiting_approval",
-        "action_id": action_id,
-        "message": "Queued: " + label +
-                   ". Approve it in the Desktop Automation panel within 5 minutes.",
-    }
-
-
 def queue_action(app, url=None):
-    """Queue an app launch (a browser may also open a URL) for dashboard approval."""
+    """Queue an app launch (a browser may also open a URL) for approval."""
     if url:
-        item = {"kind": "launch", "app": normalize_app(app), "appid": None, "url": validate_url(url)}
+        item = {"app": normalize_app(app), "appid": None, "url": validate_url(url)}
     else:
-        item = {"kind": "launch", **resolve_app(app), "url": None}
+        item = {**resolve_app(app), "url": None}
     label = "open " + item["app"] + ((" -> " + item["url"]) if item["url"] else "")
-    return _queue(item, label)
+    return approvals.queue("desktop", label, lambda: launch_action(item))
 
 
 def queue_typing(window, text):
-    """Queue typing text into an open window for dashboard approval."""
+    """Queue typing text into an open window for approval."""
     if not isinstance(text, str) or not text or len(text) > 2000:
         raise ValueError("Text must be 1-2000 characters.")
     _, title = find_window(window)
     preview = text if len(text) <= 80 else text[:77] + "..."
-    item = {"kind": "type", "window": title, "text": text}
-    return _queue(item, 'type "' + preview + '" into ' + title)
-
-
-def pending_items():
-    now = time.monotonic()
-    items = []
-
-    with LOCK:
-        for key in list(PENDING):
-            item = PENDING[key]
-            remaining = int(item["expires"] - now)
-            if remaining <= 0:
-                PENDING.pop(key, None)
-                continue
-
-            items.append({
-                "id": key,
-                "label": item["label"],
-                "app": item.get("app", ""),
-                "url": item.get("url"),
-                "expires_in_seconds": remaining,
-            })
-
-    return items
-
-
-def decide(action_id, approved):
-    with LOCK:
-        item = PENDING.pop(action_id, None)
-
-    if item is None:
-        raise KeyError("Action not found, expired or already used.")
-
-    label = item["label"]
-    if time.monotonic() > item["expires"]:
-        audit("expire", label, "expired")
-        raise ValueError("Approval expired. Please submit the request again.")
-
-    if not approved:
-        audit("reject", label, "rejected_by_user")
-        return {"status": "rejected", "label": label}
-
-    audit("approve", label, "approved_by_user")
-
-    try:
-        result = type_action(item) if item["kind"] == "type" else launch_action(item)
-        audit("execute", label, "success")
-        return result
-    except Exception as exc:
-        audit("execute", label + ": " + str(exc), "failed")
-        raise
-
-
-def register_routes(app):
-    from fastapi import Header, HTTPException
-
-    def authorize(authorization):
-        try:
-            expected = KEY_FILE.read_text(encoding="utf-8").strip()
-        except OSError:
-            expected = ""
-
-        supplied = ""
-        if isinstance(authorization, str) and authorization.startswith("Bearer "):
-            supplied = authorization[7:].strip()
-
-        if not expected or not supplied or not secrets.compare_digest(supplied, expected):
-            raise HTTPException(
-                status_code=401,
-                detail="Authentication required",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-    @app.get("/automation/desktop/pending")
-    async def desktop_pending(authorization: str = Header(default="")):
-        authorize(authorization)
-        return {"items": pending_items()}
-
-    @app.post("/automation/desktop/{action_id}/approve")
-    async def desktop_approve(action_id: str, authorization: str = Header(default="")):
-        authorize(authorization)
-        try:
-            return decide(action_id, True)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)[:300])
-
-    @app.post("/automation/desktop/{action_id}/reject")
-    async def desktop_reject(action_id: str, authorization: str = Header(default="")):
-        authorize(authorization)
-        try:
-            return decide(action_id, False)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc))
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+    item = {"window": title, "text": text}
+    return approvals.queue("desktop", 'type "' + preview + '" into ' + title, lambda: type_action(item))

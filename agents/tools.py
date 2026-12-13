@@ -7,11 +7,13 @@ a risk level and the Python function that runs it.
 """
 
 import ast
+import json
 import operator
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Tuple
 from urllib.parse import quote_plus
 
+from agents import approvals
 from agents import desktop_automation as desktop
 from agents.secure_file_tools import get_file_tools
 
@@ -132,15 +134,13 @@ def read_file(path):
 
 
 def write_file(path, content):
-    prepared = get_file_tools().prepare_write(path, content)
-    # The approval token is the user's capability: never hand it to the model.
-    return {
-        "status": "awaiting_approval",
-        # Show the content too: small models often "save" code that was only meant to be shown.
-        "message": "Queued: write " + prepared["path"] +
-                   ". Approve it in the Files panel within 5 minutes.\n\n```\n" +
-                   content[:3000] + "\n```",
-    }
+    tools = get_file_tools()
+    prepared = tools.prepare_write(path, content)
+    token = prepared["approval_token"]  # stays server-side; never shown to the model
+    result = approvals.queue("file", "write " + prepared["path"], lambda: tools.approve_write(token))
+    # Show the content too: small models often "save" code that was only meant to be shown.
+    result["preview"] = content[:3000]
+    return result
 
 
 TOOLS = {t.name: t for t in [
@@ -207,13 +207,30 @@ def _clean_args(tool: Tool, args: Any) -> Dict[str, str]:
     return clean
 
 
-def call_tool(name: str, args: Any) -> Dict[str, Any]:
-    """Validate and run one tool call. Errors come back as data for the model."""
+def describe(name: str, a: Dict[str, str]) -> str:
+    """Plain-language description of an action, for Plan mode."""
+    return {
+        "launch_app": lambda: "open " + a.get("app", ""),
+        "type_text": lambda: 'type "' + a.get("text", "")[:80] + '" into ' + a.get("window", ""),
+        "search_web": lambda: "search " + a.get("site", "google") + ' for "' + a.get("query", "") + '"'
+                              + " in " + a.get("browser", "chrome"),
+        "open_website": lambda: "open " + a.get("url", "") + " in " + a.get("browser", "chrome"),
+        "write_file": lambda: "write " + a.get("path", "") + " in the workspace",
+    }.get(name, lambda: name + " " + json.dumps(a, ensure_ascii=False)[:200])()
+
+
+def call_tool(name: str, args: Any, plan_only: bool = False) -> Dict[str, Any]:
+    """Validate and run one tool call. Errors come back as data for the model.
+    plan_only: action tools are validated but not run or queued (Plan mode)."""
     tool = TOOLS.get(name)
     if tool is None:
         return {"error": "unknown tool " + str(name)[:60] + "; available: " + ", ".join(TOOLS)}
     try:
-        result = tool.fn(**_clean_args(tool, args))
+        clean = _clean_args(tool, args)
+        if plan_only and tool.risk == "act":
+            return {"status": "planned", "label": describe(name, clean),
+                    "message": "Plan mode: would " + describe(name, clean) + " (not run)"}
+        result = tool.fn(**clean)
     except (ValueError, PermissionError, FileNotFoundError, KeyError) as exc:
         return {"error": str(exc)[:300]}
     return result if isinstance(result, dict) else {"result": result}

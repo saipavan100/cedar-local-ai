@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import hmac
 import json
 import secrets
@@ -13,7 +13,7 @@ DATA = ROOT / "data"
 API_KEY_FILE = DATA / "api_auth_key.txt"
 SECRET_FILE = DATA / "session_signing_key.bin"
 COOKIE_NAME = "cedar_session"
-SESSION_SECONDS = 7 * 24 * 60 * 60
+SESSION_SECONDS = 30 * 24 * 60 * 60  # localhost-only app; sign in monthly
 
 def _secret():
     DATA.mkdir(parents=True, exist_ok=True)
@@ -62,8 +62,9 @@ def install_auth(app: FastAPI):
         path = request.url.path
         protected = (
             path.startswith("/tools/files/") or
-            path.startswith("/automation/desktop/") or
-            path.startswith("/automation/browser/")
+            path.startswith("/approvals") or
+            path.startswith("/settings/") or
+            path.startswith("/conversations/")
         )
 
         if protected:
