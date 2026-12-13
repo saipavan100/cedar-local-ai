@@ -49,7 +49,6 @@ SEARCH_SITES = {
     "wikipedia": "https://en.wikipedia.org/w/index.php?search=",
 }
 BROWSERS = ("chrome", "edge", "brave")
-APPS = ", ".join(sorted(desktop.APP_PATHS))
 
 
 def _browser(name):
@@ -79,6 +78,18 @@ def launch_app(app):
     return desktop.queue_action(app)
 
 
+def list_windows():
+    return {"windows": sorted({title for _, title in desktop.visible_windows()})[:40]}
+
+
+def read_window(window):
+    return desktop.read_window_text(window)
+
+
+def type_text(window, text):
+    return desktop.queue_typing(window, text)
+
+
 def list_files(folder="."):
     return {"files": get_file_tools().list_files(folder or ".")}
 
@@ -94,14 +105,28 @@ def write_file(path, content):
     # The approval token is the user's capability: never hand it to the model.
     return {
         "status": "awaiting_approval",
+        # Show the content too: small models often "save" code that was only meant to be shown.
         "message": "Queued: write " + prepared["path"] +
-                   ". Approve it in the Files panel within 5 minutes.",
+                   ". Approve it in the Files panel within 5 minutes.\n\n```\n" +
+                   content[:3000] + "\n```",
     }
 
 
 TOOLS = {t.name: t for t in [
-    Tool("launch_app", "Open a desktop application on the laptop. Available apps: " + APPS + ".",
-         launch_app, "act", {"app": ("string", "App name, e.g. vscode or notepad")}, ("app",)),
+    Tool("launch_app", "Open any installed application on the laptop by name, "
+         "e.g. Outlook, VS Code, Notepad, Calculator, Settings, Spotify.",
+         launch_app, "act", {"app": ("string", "App name as the user said it")}, ("app",)),
+    Tool("list_windows", "List the titles of the windows open on the screen.",
+         list_windows, "read"),
+    Tool("read_window", "Read the visible text of an open window, e.g. the Outlook "
+         "inbox, a document or a settings page. Open the app first if needed.",
+         read_window, "read", {"window": ("string", "Part of the window title, e.g. Outlook")},
+         ("window",)),
+    Tool("type_text", "Type text into an open window, e.g. into Notepad. "
+         "Use list_windows first if unsure of the window name.",
+         type_text, "act",
+         {"window": ("string", "Part of the window title, e.g. Notepad"),
+          "text": ("string", "Exact text to type")}, ("window", "text")),
     Tool("search_web", "Search the web in a browser. Use for any search, music, video or "
          "'look up' request. site: google, youtube, github or wikipedia.",
          search_web, "act",

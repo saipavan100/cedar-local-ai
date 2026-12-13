@@ -18,6 +18,10 @@ CASES = [
     ("open vs code", "launch_app"),
     ("I want to write some notes, bring up notepad", "launch_app"),
     ("can you start the calculator", "launch_app"),
+    ("open outlook", "launch_app"),
+    ("what windows do I have open right now?", "list_windows"),
+    ("type 'buy milk' into notepad", "type_text"),
+    ("what does my outlook inbox say?", "read_window"),
     ("play some lofi music", "search_web"),
     ("find telugu songs on youtube using brave", "search_web"),
     ("look up the latest python release", "search_web"),
@@ -33,6 +37,9 @@ CASES = [
 def main():
     desktop.queue_action = lambda app, url=None: {
         "status": "awaiting_approval", "message": f"(stub) open {app} {url or ''}"}
+    desktop.queue_typing = lambda window, text: {
+        "status": "awaiting_approval", "message": f"(stub) type {text!r} into {window}"}
+    desktop.read_window_text = lambda window: {"window": window, "text": "(stub) 3 unread emails"}
     client = OllamaClient()
     passed = 0
     for text, expected in CASES:

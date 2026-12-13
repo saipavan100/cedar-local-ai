@@ -31,7 +31,7 @@ api/local_auth.py        Cookie login for the dashboard; protects action routes
 memory/manager.py        SQLite chats, rolling summaries, user-approved facts (data/memory.db)
 skills/                  SKILL.md reference notes (not sent to the model right now)
 agents/secure_file_tools.py    Read/write inside workspace/, writes need approval
-agents/desktop_automation.py   App/URL launch queue, needs approval
+agents/desktop_automation.py   App launch, window read/type; actions need approval
 agents/tools.py                Tool registry the model chooses from
 agents/agent_loop.py           Model -> tool -> result loop used by chat
 agents/browser_automation.py   Playwright browser queue (not wired to a tool yet)
@@ -54,11 +54,15 @@ i5-1135G7 / 20 GB RAM. Short reply â‰ˆ 1.3 s; ~70-word reply â‰ˆ 12 s.
 - The model picks tools itself: `agents/tools.py` (registry) + `agents/agent_loop.py`
   (loop via Ollama native tool calling, with a fallback for calls written as JSON text).
   Score it on real requests: `.venv\Scripts\python.exe scripts\eval_agent.py`
-  (12/12 with the 3B model on 2026-12-13).
-- Tools today: launch_app (allow-listed apps), search_web, open_website (chrome/edge/brave),
-  list_files, read_file, write_file. App launches and writes wait for dashboard approval.
-- Planned tools: app launch from Start-menu discovery (any installed app),
-  window typing/clicking (pywinauto), local Outlook mail (pywin32), page reading.
+  (16/16 with the 3B model on 2026-12-13).
+- Tools: launch_app (any Start-menu app, e.g. Outlook, by name or close typo), list_windows,
+  read_window (visible text of any window via UI Automation), type_text, search_web,
+  open_website (chrome/edge/brave), list_files, read_file, write_file.
+  Launches, typing and file writes wait for dashboard approval; reads run directly.
+- Outlook: the installed one is the new Outlook (Store app, no COM), so mail is read
+  from its window with read_window; it must be open and signed in.
+- Next ideas: click buttons by name, read web pages (Playwright queue exists),
+  scheduled tasks/automations.
 
 ## Security
 

@@ -26,11 +26,11 @@ You can act on the laptop only by calling the provided tools.
 def _calls_from_content(content: str) -> List[Tuple[str, Any]]:
     """Small models often write the tool call as JSON text instead of a real call."""
     text = re.sub(r"```(?:json)?", "", content or "").strip()
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
+    start = min((i for i in (text.find("{"), text.find("[")) if i >= 0), default=-1)
+    if start < 0:
         return []
-    try:
-        data = json.loads(text[start:end + 1])
+    try:  # first JSON value only; text or code may follow it
+        data, _ = json.JSONDecoder().raw_decode(text[start:])
     except json.JSONDecodeError:
         return []
     items = data if isinstance(data, list) else [data]

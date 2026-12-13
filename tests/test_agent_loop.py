@@ -57,6 +57,13 @@ def test_tool_call_written_as_text_with_wrapped_args(queued):
     assert run["steps"][0]["tool"] == "launch_app"
 
 
+def test_text_tool_call_followed_by_more_text(queued):
+    text = ('```json\n{"name": "launch_app", "arguments": {"app": "notepad"}}\n```\n'
+            'Then:\n```python\ndef f(): return {"a": 1}\n```')
+    run_agent(FakeModel({"role": "assistant", "content": text}), "open notepad")
+    assert queued == [("notepad", None)]
+
+
 def test_description_wrapped_args_are_unwrapped(queued):
     # Also seen from qwen2.5-coder:3b
     result = call_tool("launch_app", {"app": {"type": "string", "description": "notepad"}})

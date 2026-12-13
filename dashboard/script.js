@@ -584,8 +584,8 @@ refreshMemoryPanel();
                 const card = document.createElement("div");
                 card.className = "memory-item";
 
-                const label = item.app.toUpperCase() +
-                    (item.url ? " ? " + item.url : "");
+                const label = item.label ||
+                    (item.app.toUpperCase() + (item.url ? " -> " + item.url : ""));
                 card.appendChild(textNode("memory-content", label));
                 card.appendChild(textNode(
                     "memory-category",
@@ -597,7 +597,7 @@ refreshMemoryPanel();
 
                 const approve = document.createElement("button");
                 approve.className = "memory-action approve";
-                approve.textContent = "Approve and launch";
+                approve.textContent = "Approve";
 
                 const reject = document.createElement("button");
                 reject.className = "memory-action reject";

@@ -1,5 +1,6 @@
 
 """Cedar controlled desktop launcher. Actions require authenticated approval."""
+import difflib
 import ipaddress
 import json
 import re
@@ -132,7 +133,97 @@ def resolve_executable(app):
     )
 
 
+START_APPS_TTL = 600
+_start_apps_cache = {"at": -START_APPS_TTL, "apps": {}}
+
+
+def start_apps():
+    """Installed apps from the Start menu: display name -> AppID (cached 10 min)."""
+    now = time.monotonic()
+    if now - _start_apps_cache["at"] < START_APPS_TTL:
+        return _start_apps_cache["apps"]
+    out = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-Command",
+         "Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress"],
+        capture_output=True, text=True, encoding="utf-8", timeout=30,
+    )
+    data = json.loads(out.stdout or "[]")
+    if isinstance(data, dict):
+        data = [data]
+    apps = {d["Name"]: d["AppID"] for d in data if d.get("Name") and d.get("AppID")}
+    _start_apps_cache.update(at=now, apps=apps)
+    return apps
+
+
+def resolve_app(name):
+    """Map a spoken app name to a launch target: allow-listed exe or Start-menu app."""
+    key = str(name or "").strip()
+    low = key.lower()
+    if not low or len(low) > 80:
+        raise ValueError("App name is empty or too long.")
+    alias = ALIASES.get(low, low)
+    if alias in APP_PATHS:
+        return {"app": alias, "appid": None}
+
+    apps = start_apps()
+    by_low = {n.lower(): n for n in apps}
+    if low in by_low:
+        match = by_low[low]
+    else:
+        hits = [n for n in apps if low in n.lower()]
+        if not hits:
+            close = difflib.get_close_matches(low, list(by_low), n=5, cutoff=0.85)
+            hits = [by_low[c] for c in close]
+        if not hits:
+            raise ValueError("No installed app matches '" + key[:60] + "'.")
+        starts = [n for n in hits if n.lower().startswith(low)]
+        hits = starts or hits
+        if len(hits) > 1:
+            raise ValueError("Several apps match '" + key[:60] + "': " +
+                             ", ".join(sorted(hits)[:6]) + ". Use the exact name.")
+        match = hits[0]
+    return {"app": match, "appid": apps[match]}
+
+
+def visible_windows():
+    """(handle, title) of visible top-level windows."""
+    import win32gui
+
+    found = []
+
+    def collect(hwnd, _):
+        if win32gui.IsWindowVisible(hwnd):
+            title = win32gui.GetWindowText(hwnd).strip()
+            if title and title != "Program Manager":
+                found.append((hwnd, title))
+
+    win32gui.EnumWindows(collect, None)
+    return found
+
+
+def find_window(name):
+    low = str(name or "").strip().lower()
+    if not low:
+        raise ValueError("Window name is empty.")
+    windows = visible_windows()
+    exact = [w for w in windows if w[1].lower() == low]
+    hits = exact or [w for w in windows if low in w[1].lower()]
+    if not hits:
+        titles = sorted({t for _, t in windows})[:12]
+        raise ValueError("No open window matches '" + str(name)[:60] +
+                         "'. Open windows: " + "; ".join(titles))
+    return hits[0]
+
+
 def launch_action(item):
+    if item.get("appid"):
+        # Works for Store apps (e.g. new Outlook) and classic apps alike.
+        subprocess.Popen(
+            ["explorer.exe", "shell:AppsFolder\\" + item["appid"]],
+            shell=False, close_fds=True,
+        )
+        return {"status": "launched", "app": item["app"]}
+
     app = item["app"]
     url = item.get("url")
 
@@ -149,8 +240,9 @@ def launch_action(item):
     )
 
     time.sleep(0.35)
-    if process.poll() is not None:
-        raise RuntimeError("The application exited immediately.")
+    # Store-app stubs (notepad.exe, calc.exe on Windows 11) hand off and exit 0.
+    if process.poll() not in (None, 0):
+        raise RuntimeError("The application exited with an error.")
 
     return {
         "status": "launched",
@@ -158,6 +250,56 @@ def launch_action(item):
         "url": url,
         "pid": process.pid,
     }
+
+
+TEXT_TYPES = {"Text", "ListItem", "DataItem", "TreeItem", "Hyperlink", "Header",
+              "HeaderItem", "Edit", "Document", "Button", "MenuItem", "TabItem"}
+
+
+def read_window_text(name, max_chars=4000, max_elements=1500):
+    """Visible text of a window via UI Automation (read-only)."""
+    from pywinauto import Desktop
+
+    hwnd, title = find_window(name)
+    window = Desktop(backend="uia").window(handle=hwnd)
+    lines, last, total = [], None, 0
+    for i, element in enumerate(window.iter_descendants()):
+        if i >= max_elements:
+            break
+        info = element.element_info
+        if info.control_type not in TEXT_TYPES:
+            continue
+        text = (info.name or "").strip()
+        if info.control_type in ("Edit", "Document"):
+            try:  # full document body via the UIA text pattern
+                text = (element.iface_text.DocumentRange.GetText(max_chars) or text).strip()
+            except Exception:
+                try:
+                    text = (element.get_value() or text).strip()
+                except Exception:
+                    pass
+        # Drop icon-font glyphs (Unicode private use area).
+        text = "".join(c for c in text if not 0xE000 <= ord(c) <= 0xF8FF).strip()
+        if not text or text == last:
+            continue
+        last = text
+        lines.append(text)
+        total += len(text) + 1
+        if total >= max_chars:
+            break
+    return {"window": title, "text": "\n".join(lines)[:max_chars]}
+
+
+def type_action(item):
+    from pywinauto import Desktop
+
+    hwnd, title = find_window(item["window"])
+    window = Desktop(backend="uia").window(handle=hwnd)
+    window.set_focus()
+    # pywinauto treats these characters as key codes; braces make them literal.
+    escaped = "".join("{" + c + "}" if c in "+^%~(){}[]" else c for c in item["text"])
+    window.type_keys(escaped, with_spaces=True, with_newlines=True, with_tabs=True, pause=0.01)
+    return {"status": "typed", "window": title, "characters": len(item["text"])}
 
 
 def normalize_app(name):
@@ -171,13 +313,7 @@ def normalize_app(name):
     return key
 
 
-def queue_action(app, url=None):
-    """Queue an app launch (optionally opening a URL) for dashboard approval."""
-    action = {
-        "app": normalize_app(app),
-        "url": validate_url(url) if url else None,
-    }
-
+def _queue(item, label):
     with LOCK:
         # Remove expired approvals and cap outstanding requests.
         now = time.monotonic()
@@ -189,16 +325,35 @@ def queue_action(app, url=None):
             raise ValueError("There are already 20 pending desktop actions. Review them first.")
 
         action_id = uuid.uuid4().hex
-        PENDING[action_id] = {**action, "expires": now + TTL_SECONDS}
+        PENDING[action_id] = {**item, "label": label, "expires": now + TTL_SECONDS}
 
-    label = action["app"] + ((" -> " + action["url"]) if action["url"] else "")
     audit("prepare", label, "awaiting_user_approval")
     return {
         "status": "awaiting_approval",
         "action_id": action_id,
-        "message": "Queued: open " + label +
+        "message": "Queued: " + label +
                    ". Approve it in the Desktop Automation panel within 5 minutes.",
     }
+
+
+def queue_action(app, url=None):
+    """Queue an app launch (a browser may also open a URL) for dashboard approval."""
+    if url:
+        item = {"kind": "launch", "app": normalize_app(app), "appid": None, "url": validate_url(url)}
+    else:
+        item = {"kind": "launch", **resolve_app(app), "url": None}
+    label = "open " + item["app"] + ((" -> " + item["url"]) if item["url"] else "")
+    return _queue(item, label)
+
+
+def queue_typing(window, text):
+    """Queue typing text into an open window for dashboard approval."""
+    if not isinstance(text, str) or not text or len(text) > 2000:
+        raise ValueError("Text must be 1-2000 characters.")
+    _, title = find_window(window)
+    preview = text if len(text) <= 80 else text[:77] + "..."
+    item = {"kind": "type", "window": title, "text": text}
+    return _queue(item, 'type "' + preview + '" into ' + title)
 
 
 def pending_items():
@@ -215,7 +370,8 @@ def pending_items():
 
             items.append({
                 "id": key,
-                "app": item["app"],
+                "label": item["label"],
+                "app": item.get("app", ""),
                 "url": item.get("url"),
                 "expires_in_seconds": remaining,
             })
@@ -230,23 +386,23 @@ def decide(action_id, approved):
     if item is None:
         raise KeyError("Action not found, expired or already used.")
 
+    label = item["label"]
     if time.monotonic() > item["expires"]:
-        audit("expire", item["app"], "expired")
+        audit("expire", label, "expired")
         raise ValueError("Approval expired. Please submit the request again.")
 
     if not approved:
-        audit("reject", item["app"], "rejected_by_user")
-        return {"status": "rejected", "app": item["app"]}
+        audit("reject", label, "rejected_by_user")
+        return {"status": "rejected", "label": label}
 
-    label = item["app"] + ((" " + item["url"]) if item.get("url") else "")
     audit("approve", label, "approved_by_user")
 
     try:
-        result = launch_action(item)
-        audit("launch", label, "success")
+        result = type_action(item) if item["kind"] == "type" else launch_action(item)
+        audit("execute", label, "success")
         return result
     except Exception as exc:
-        audit("launch", label + ": " + str(exc), "failed")
+        audit("execute", label + ": " + str(exc), "failed")
         raise
 
 
