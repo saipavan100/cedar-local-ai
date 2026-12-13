@@ -208,6 +208,10 @@ def find_window(name):
     windows = visible_windows()
     exact = [w for w in windows if w[1].lower() == low]
     hits = exact or [w for w in windows if low in w[1].lower()]
+    if not hits and " - " in low:
+        # Titles change ("Untitled - Notepad" -> "notes - Notepad"); fall back to the app part.
+        app = low.rsplit(" - ", 1)[1].strip()
+        hits = [w for w in windows if w[1].lower().endswith(app)]
     if not hits:
         titles = sorted({t for _, t in windows})[:12]
         raise ValueError("No open window matches '" + str(name)[:60] +
@@ -296,9 +300,28 @@ def type_action(item):
     hwnd, title = find_window(item["window"])
     window = Desktop(backend="uia").window(handle=hwnd)
     window.set_focus()
-    # pywinauto treats these characters as key codes; braces make them literal.
-    escaped = "".join("{" + c + "}" if c in "+^%~(){}[]" else c for c in item["text"])
-    window.type_keys(escaped, with_spaces=True, with_newlines=True, with_tabs=True, pause=0.01)
+    # Paste instead of keystrokes: Windows 11 apps drop/duplicate fast synthetic keys.
+    # shortcut: only a text clipboard is restored afterwards (images etc. are lost).
+    import win32clipboard as cb
+
+    cb.OpenClipboard()
+    try:
+        previous = cb.GetClipboardData(cb.CF_UNICODETEXT) if cb.IsClipboardFormatAvailable(cb.CF_UNICODETEXT) else None
+        cb.EmptyClipboard()
+        cb.SetClipboardData(cb.CF_UNICODETEXT, item["text"].replace("\r\n", "\n").replace("\n", "\r\n"))
+    finally:
+        cb.CloseClipboard()
+    try:
+        window.type_keys("^v")
+        time.sleep(0.3)  # let the target read the clipboard before restoring it
+    finally:
+        cb.OpenClipboard()
+        try:
+            cb.EmptyClipboard()
+            if previous is not None:
+                cb.SetClipboardData(cb.CF_UNICODETEXT, previous)
+        finally:
+            cb.CloseClipboard()
     return {"status": "typed", "window": title, "characters": len(item["text"])}
 
 

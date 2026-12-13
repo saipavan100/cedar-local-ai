@@ -79,6 +79,44 @@ def test_error_goes_back_to_model_which_recovers(queued):
     assert model.calls[1]["messages"][-1]["role"] == "tool"
 
 
+def test_invented_tool_gets_error_then_model_answers(queued):
+    invented = '{"name": "convert_units", "arguments": {"value": 5}}'
+    model = FakeModel({"role": "assistant", "content": invented}, {"role": "assistant", "content": "36"})
+    run = run_agent(model, "what's 15 percent of 240?")
+    assert "unknown tool" in run["steps"][0]["result"]["error"]
+    assert run["answer"] == "36"
+
+
+def test_fake_queued_text_is_retried_as_real_call(queued):
+    fake = {"role": "assistant", "content": "Queued: open notepad. Approve it in the panel."}
+    model = FakeModel(fake, native("launch_app", app="notepad"))
+    run = run_agent(model, "open notepad")
+    assert queued == [("notepad", None)] and run["steps"][0]["tool"] == "launch_app"
+
+
+def test_queued_replies_hidden_from_history(queued):
+    model = FakeModel({"role": "assistant", "content": "ok"})
+    ctx = ("RECENT CONVERSATION:\nUser: open notepad\nAssistant: Queued: open notepad. Approve it.\n"
+           "```\ncode\n```\nUser: thanks\nAssistant: welcome")
+    run_agent(model, "hi", context=ctx)
+    sent = model.calls[0]["messages"][1]["content"]
+    assert "Queued" not in sent and "code" not in sent
+    assert "Assistant: (used a tool)\nUser: thanks" in sent
+
+
+def test_fake_queued_never_reaches_user(queued):
+    fake = {"role": "assistant", "content": "Queued: open chrome"}
+    run = run_agent(FakeModel(*[fake] * 5), "what's 15 percent of 240?")
+    assert not run["answer"].startswith("Queued") and run["steps"] == []
+
+
+def test_system_prompt_is_stable_across_turns(queued):
+    a, b = FakeModel({"role": "assistant", "content": "x"}), FakeModel({"role": "assistant", "content": "y"})
+    run_agent(a, "hi", context="RECENT: one")
+    run_agent(b, "hello", context="RECENT: one\ntwo")
+    assert a.calls[0]["messages"][0] == b.calls[0]["messages"][0]  # cacheable prefix
+
+
 def test_json_answer_that_is_not_a_tool_call_is_kept_as_text(queued):
     text = '{"name": "Alice", "age": 3}'
     run = run_agent(FakeModel({"role": "assistant", "content": text}), "give me sample json")
@@ -95,3 +133,33 @@ def test_json_answer_that_is_not_a_tool_call_is_kept_as_text(queued):
 def test_call_tool_rejects_bad_calls(queued, name, args, error):
     assert error in call_tool(name, args)["error"]
     assert queued == []
+
+
+@pytest.mark.parametrize("expr,result", [("15% * 240", 36), ("(3+4)*2", 14), ("2^10", 1024), ("-5 + 1.5", -3.5)])
+def test_calculate(expr, result):
+    assert call_tool("calculate", {"expression": expr})["result"] == result
+
+
+@pytest.mark.parametrize("expr", ["__import__('os')", "open('x')", "2**999999", "1/0", "a+1"])
+def test_calculate_rejects_code(expr):
+    assert "error" in call_tool("calculate", {"expression": expr})
+
+
+def test_echoed_transcript_is_trimmed(queued):
+    echoed = "(used a tool)\nUser: how much is 1250 split between 4 people?\nAssistant: Each person gets 312.50."
+    assert run_agent(FakeModel({"role": "assistant", "content": echoed}), "split 1250 by 4")["answer"] == "Each person gets 312.50."
+
+
+def test_invented_url_becomes_search(queued):
+    run_agent(FakeModel(native("open_website", url="https://www.lofi.fm")), "play some lofi music")
+    assert queued == [("chrome", "https://www.google.com/search?q=play+some+lofi+music")]
+
+
+def test_mentioned_url_is_opened(queued):
+    run_agent(FakeModel(native("open_website", url="https://github.com", browser="brave")), "take me to github.com")
+    assert queued == [("brave", "https://github.com")]
+
+
+def test_named_dotcom_site_is_opened(queued):
+    run_agent(FakeModel(native("open_website", url="https://www.youtube.com")), "open youtube")
+    assert queued == [("chrome", "https://www.youtube.com")]

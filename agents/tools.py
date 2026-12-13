@@ -6,6 +6,8 @@ a risk level and the Python function that runs it.
   risk "act":  only queues the action; the user approves it in the dashboard.
 """
 
+import ast
+import operator
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Tuple
 from urllib.parse import quote_plus
@@ -90,6 +92,35 @@ def type_text(window, text):
     return desktop.queue_typing(window, text)
 
 
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+        ast.Div: operator.truediv, ast.Mod: operator.mod, ast.Pow: operator.pow,
+        ast.USub: operator.neg, ast.UAdd: operator.pos}
+
+
+def calculate(expression):
+    """Arithmetic only (no names, calls or attributes), so it is safe to evaluate."""
+    expr = expression.replace("%", "/100").replace("x", "*").replace("^", "**")
+
+    def ev(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
+            if isinstance(node.op, ast.Pow) and abs(ev(node.right)) > 100:
+                raise ValueError("exponent too large")
+            return _OPS[type(node.op)](ev(node.left), ev(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
+            return _OPS[type(node.op)](ev(node.operand))
+        raise ValueError("only numbers and + - * / % ^ ( ) are allowed")
+
+    if len(expr) > 200:
+        raise ValueError("expression too long")
+    try:
+        value = ev(ast.parse(expr, mode="eval").body)
+    except (SyntaxError, ZeroDivisionError) as exc:
+        raise ValueError("cannot calculate: " + str(exc)) from exc
+    return {"expression": expression, "result": round(value, 10)}
+
+
 def list_files(folder="."):
     return {"files": get_file_tools().list_files(folder or ".")}
 
@@ -133,16 +164,19 @@ TOOLS = {t.name: t for t in [
          {"query": ("string", "What to search for"),
           "site": ("string", "google, youtube, github or wikipedia"),
           "browser": ("string", "chrome, edge or brave")}, ("query",)),
-    Tool("open_website", "Open an exact website address in a browser. Only when the user "
-         "gives the address or it is a well-known site like youtube.com.",
+    Tool("open_website", "Open a website address that appears in the user's message, "
+         "e.g. github.com. For music, videos or topics use search_web instead.",
          open_website, "act",
          {"url": ("string", "Website address"), "browser": ("string", "chrome, edge or brave")},
          ("url",)),
+    Tool("calculate", "Calculate a math expression, e.g. 15% * 240 or (3+4)*2. "
+         "Use for any arithmetic instead of guessing.",
+         calculate, "read", {"expression": ("string", "Math expression")}, ("expression",)),
     Tool("list_files", "List files in the Cedar workspace folder. Only when the user asks "
          "what files they have.",
          list_files, "read", {"folder": ("string", "Subfolder, default '.'")}),
-    Tool("read_file", "Read a text file from the Cedar workspace folder. Only when the user "
-         "names a file they want to see.",
+    Tool("read_file", "Read or show a text file from the Cedar workspace folder, "
+         "e.g. notes.txt or bench.py, when the user names the file.",
          read_file, "read", {"path": ("string", "File path inside the workspace")}, ("path",)),
     Tool("write_file", "Save a text file in the Cedar workspace folder. Only when the user "
          "explicitly asks to save or create a file; to show code, answer in chat.",

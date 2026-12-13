@@ -39,6 +39,7 @@ class OllamaClient:
             "num_ctx": config.get("performance.max_context_tokens", 8192),
         }
         response = self._client.chat(
-            model=self.model, messages=messages, tools=tools, options=opts
+            model=self.model, messages=messages, tools=tools, options=opts,
+            keep_alive="30m",  # avoid a ~16 s reload after Ollama's default 5 min idle
         )
         return response.message.model_dump()
