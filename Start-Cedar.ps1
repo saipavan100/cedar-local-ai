@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Continue"
+$ErrorActionPreference = "Continue"
 $Root = "C:\LocalAI"
 Set-Location $Root
 $Data = Join-Path $Root "data"
@@ -80,7 +80,14 @@ if (-not $ApiReady) {
 
 if ($ApiReady) {
     Log "Cedar API is healthy."
-    Start-Process "http://127.0.0.1:8080/"
+    # One-time sign-in code (2 min, single use) so the dashboard opens signed in.
+    $Bytes = New-Object byte[] 32
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($Bytes)
+    $Code = -join ($Bytes | ForEach-Object { $_.ToString("x2") })
+    $Expires = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 120
+    Set-Content -Path (Join-Path $Data "login_code.json") -Encoding utf8 `
+        -Value ('{"code": "' + $Code + '", "expires": ' + $Expires + '}')
+    Start-Process ("http://127.0.0.1:8080/auth/open?code=" + $Code)
 } else {
     Log "ERROR: Cedar API did not become healthy. Check server.err.log."
     exit 4

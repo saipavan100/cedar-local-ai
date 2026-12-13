@@ -61,6 +61,7 @@ i5-1135G7 / 20 GB RAM. Short reply â‰ˆ 1.3 s; ~70-word reply â‰ˆ 12 s.
   Launches, typing and file writes wait for dashboard approval; reads run directly.
 - Outlook: the installed one is the new Outlook (Store app, no COM), so mail is read
   from its window with read_window; it must be open and signed in.
+- How to use Cedar: see docs/USER_GUIDE.md.
 - Next ideas: click buttons by name, read web pages (Playwright queue exists),
   scheduled tasks/automations.
 
