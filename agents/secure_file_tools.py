@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import json
 import os
 import secrets
@@ -332,13 +332,24 @@ class SecureFileTools:
 
 
 
+_SHARED = None
+
+
+def get_file_tools():
+    """Shared instance, so agent-prepared writes show up in the dashboard queue."""
+    global _SHARED
+    if _SHARED is None:
+        _SHARED = SecureFileTools(Path(__file__).resolve().parents[1])
+    return _SHARED
+
+
 def register_routes(app):
     from fastapi import HTTPException, Header
     from pathlib import Path
     import secrets
     import time
 
-    tools = SecureFileTools(Path(__file__).resolve().parents[1])
+    tools = get_file_tools()
     key_path = Path(__file__).resolve().parents[1] / "data" / "api_auth_key.txt"
 
     def authorize(authorization):

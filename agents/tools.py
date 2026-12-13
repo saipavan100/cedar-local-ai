@@ -1,0 +1,160 @@
+"""Tool registry: everything the model is allowed to do on the laptop.
+
+Each tool has a short description and parameter schema (sent to the model),
+a risk level and the Python function that runs it.
+  risk "read": runs immediately, result goes back to the model.
+  risk "act":  only queues the action; the user approves it in the dashboard.
+"""
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Tuple
+from urllib.parse import quote_plus
+
+from agents import desktop_automation as desktop
+from agents.secure_file_tools import get_file_tools
+
+MAX_RESULT_CHARS = 4000
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    fn: Callable[..., Any]
+    risk: str  # "read" or "act"
+    params: Dict[str, Tuple[str, str]] = field(default_factory=dict)  # name -> (type, description)
+    required: Tuple[str, ...] = ()
+
+    def schema(self) -> Dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        k: {"type": t, "description": d} for k, (t, d) in self.params.items()
+                    },
+                    "required": list(self.required),
+                },
+            },
+        }
+
+
+SEARCH_SITES = {
+    "google": "https://www.google.com/search?q=",
+    "youtube": "https://www.youtube.com/results?search_query=",
+    "github": "https://github.com/search?q=",
+    "wikipedia": "https://en.wikipedia.org/w/index.php?search=",
+}
+BROWSERS = ("chrome", "edge", "brave")
+APPS = ", ".join(sorted(desktop.APP_PATHS))
+
+
+def _browser(name):
+    app = desktop.normalize_app((name or "").strip() or "chrome")
+    if app not in BROWSERS:
+        raise ValueError("browser must be one of: " + ", ".join(BROWSERS))
+    return app
+
+
+def search_web(query, site="google", browser="chrome"):
+    base = SEARCH_SITES.get((site or "google").strip().lower())
+    if not base:
+        raise ValueError("site must be one of: " + ", ".join(SEARCH_SITES))
+    if not query.strip():
+        raise ValueError("query is empty")
+    return desktop.queue_action(_browser(browser), base + quote_plus(query.strip()))
+
+
+def open_website(url, browser="chrome"):
+    url = url.strip()
+    if "://" not in url:
+        url = "https://" + url
+    return desktop.queue_action(_browser(browser), url)
+
+
+def launch_app(app):
+    return desktop.queue_action(app)
+
+
+def list_files(folder="."):
+    return {"files": get_file_tools().list_files(folder or ".")}
+
+
+def read_file(path):
+    result = get_file_tools().read_file(path)
+    result["content"] = result["content"][:MAX_RESULT_CHARS]
+    return result
+
+
+def write_file(path, content):
+    prepared = get_file_tools().prepare_write(path, content)
+    # The approval token is the user's capability: never hand it to the model.
+    return {
+        "status": "awaiting_approval",
+        "message": "Queued: write " + prepared["path"] +
+                   ". Approve it in the Files panel within 5 minutes.",
+    }
+
+
+TOOLS = {t.name: t for t in [
+    Tool("launch_app", "Open a desktop application on the laptop. Available apps: " + APPS + ".",
+         launch_app, "act", {"app": ("string", "App name, e.g. vscode or notepad")}, ("app",)),
+    Tool("search_web", "Search the web in a browser. Use for any search, music, video or "
+         "'look up' request. site: google, youtube, github or wikipedia.",
+         search_web, "act",
+         {"query": ("string", "What to search for"),
+          "site": ("string", "google, youtube, github or wikipedia"),
+          "browser": ("string", "chrome, edge or brave")}, ("query",)),
+    Tool("open_website", "Open an exact website address in a browser. Only when the user "
+         "gives the address or it is a well-known site like youtube.com.",
+         open_website, "act",
+         {"url": ("string", "Website address"), "browser": ("string", "chrome, edge or brave")},
+         ("url",)),
+    Tool("list_files", "List files in the Cedar workspace folder. Only when the user asks "
+         "what files they have.",
+         list_files, "read", {"folder": ("string", "Subfolder, default '.'")}),
+    Tool("read_file", "Read a text file from the Cedar workspace folder. Only when the user "
+         "names a file they want to see.",
+         read_file, "read", {"path": ("string", "File path inside the workspace")}, ("path",)),
+    Tool("write_file", "Save a text file in the Cedar workspace folder. Only when the user "
+         "explicitly asks to save or create a file; to show code, answer in chat.",
+         write_file, "act",
+         {"path": ("string", "File path inside the workspace"),
+          "content": ("string", "Full file content")}, ("path", "content")),
+]}
+
+SCHEMAS = [t.schema() for t in TOOLS.values()]
+
+
+def _clean_args(tool: Tool, args: Any) -> Dict[str, str]:
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object")
+    clean = {}
+    for key, value in args.items():
+        if key not in tool.params:
+            continue  # small models add stray keys; ignore them
+        if isinstance(value, dict):
+            # e.g. {"type": "string", "value": "x"} or {"description": "x"}
+            value = next((value[k] for k in ("value", "description", "default") if k in value), value)
+        if value is None:
+            continue
+        clean[key] = value if isinstance(value, str) else str(value)
+    missing = [k for k in tool.required if not clean.get(k, "").strip()]
+    if missing:
+        raise ValueError("missing required argument(s): " + ", ".join(missing))
+    return clean
+
+
+def call_tool(name: str, args: Any) -> Dict[str, Any]:
+    """Validate and run one tool call. Errors come back as data for the model."""
+    tool = TOOLS.get(name)
+    if tool is None:
+        return {"error": "unknown tool " + str(name)[:60] + "; available: " + ", ".join(TOOLS)}
+    try:
+        result = tool.fn(**_clean_args(tool, args))
+    except (ValueError, PermissionError, FileNotFoundError, KeyError) as exc:
+        return {"error": str(exc)[:300]}
+    return result if isinstance(result, dict) else {"result": result}

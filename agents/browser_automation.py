@@ -1,14 +1,12 @@
 """Approval-controlled natural-language browser task queue."""
 
 import json
-import re
 import secrets
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote_plus
 
 from agents.browser_agent import BrowserAgent
 
@@ -33,137 +31,6 @@ def audit(action, details, outcome):
     }
     with AUDIT_FILE.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(entry) + "\n")
-
-
-def parse_request(text):
-    if not isinstance(text, str) or len(text) > 2000:
-        return None
-
-    value = text.strip()
-    low = value.lower()
-
-    # Natural-language YouTube play request
-    # Extract the actual search terms, not the words "and play".
-    play_match = re.search(
-        r"^(?:browse|open|search)\s+youtube\s+and\s+play\s+(.+)$",
-        value,
-        re.IGNORECASE,
-    )
-    if play_match:
-        query = play_match.group(1).strip().strip("\\\"'")
-        if not query:
-            query = "Telugu music"
-        return {
-            "operation": "open",
-            "url": "https://www.youtube.com/results?search_query=" + quote_plus(query),
-            "query": query,
-            "description": "Search YouTube for " + query,
-        }
-
-    # Search YouTube and leave the results visible for the user to choose.
-    match = re.search(
-        r"(?:search\s+)?youtube\s+(?:for\s+)?(.+)",
-        value,
-        re.IGNORECASE,
-    )
-    if match:
-        query = match.group(1).strip().strip('"\'')
-        if not query:
-            query = "Telugu music"
-        return {
-            "operation": "open",
-            "url": "https://www.youtube.com/results?search_query=" + quote_plus(query),
-            "query": query,
-            "description": "Search YouTube for " + query,
-        }
-
-    # Natural-language music request.
-    if "youtube" in low and any(
-        word in low for word in ("play", "music", "song", "songs")
-    ):
-        query = "Telugu music"
-        return {
-            "operation": "open",
-            "url": "https://www.youtube.com/results?search_query=" + quote_plus(query),
-            "query": query,
-            "description": "Find Telugu music on YouTube",
-        }
-
-    # Google search.
-    match = re.search(
-        r"(?:search\s+)?google\s+(?:for\s+)?(.+)",
-        value,
-        re.IGNORECASE,
-    )
-    if match:
-        query = match.group(1).strip().strip('"\'')
-        return {
-            "operation": "open",
-            "url": "https://www.google.com/search?q=" + quote_plus(query),
-            "query": query,
-            "description": "Search Google for " + query,
-        }
-
-    # Explicit URL navigation.
-    match = re.search(r"https?://[^\s]+", value, re.IGNORECASE)
-    if match:
-        url = match.group(0).rstrip(".,!?")
-        operation = "read" if re.search(
-            r"\b(read|summarize|inspect)\b", low
-        ) else "open"
-        return {
-            "operation": operation,
-            "url": url,
-            "description": "Open " + url,
-        }
-
-    # Common website shortcuts.
-    sites = {
-        "youtube": "https://www.youtube.com",
-        "google": "https://www.google.com",
-        "github": "https://github.com",
-        "wikipedia": "https://www.wikipedia.org",
-        "reddit": "https://www.reddit.com",
-    }
-
-    for name, url in sites.items():
-        if re.search(r"\b(open|visit|browse|go to)\b", low) and name in low:
-            return {
-                "operation": "open",
-                "url": url,
-                "description": "Open " + name,
-            }
-
-    return None
-
-
-def prepare_from_chat(text):
-    try:
-        action = parse_request(text)
-        if action is None:
-            return None
-        BrowserAgent()._check_url(action["url"])
-    except Exception as exc:
-        return "I couldn't prepare that browser request: " + str(exc)[:250]
-
-    with LOCK:
-        now = time.monotonic()
-        for key in list(PENDING):
-            if PENDING[key]["expires"] <= now:
-                PENDING.pop(key, None)
-
-        if len(PENDING) >= MAX_PENDING:
-            return "There are already 20 pending browser actions. Review them first."
-
-        action_id = uuid.uuid4().hex
-        PENDING[action_id] = {**action, "expires": now + TTL_SECONDS}
-
-    audit("prepare", action, "awaiting_user_approval")
-    return (
-        "Browser task prepared: " + action["description"] +
-        ". Chromium has not opened yet. Review and approve it in the Browser "
-        "Automation panel within five minutes."
-    )
 
 
 def pending_items():

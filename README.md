@@ -1,7 +1,7 @@
-# Cedar — personal local AI assistant
+﻿# Cedar â€” personal local AI assistant
 
 Cedar runs a local LLM (via Ollama) on this laptop and wraps it with tools so it
-can act on the computer — open apps, browse, work with files — with every action
+can act on the computer â€” open apps, browse, work with files â€” with every action
 gated by your approval. Fully offline model, services bound to `127.0.0.1` only.
 
 **Goal:** an agent that understands free-form requests and picks the right tool
@@ -29,10 +29,12 @@ api/server.py            FastAPI app: dashboard, chat, memory, /generate, /healt
 api/ollama_client.py     Ollama wrapper (refuses non-local hosts)
 api/local_auth.py        Cookie login for the dashboard; protects action routes
 memory/manager.py        SQLite chats, rolling summaries, user-approved facts (data/memory.db)
-skills/                  SKILL.md reference notes injected into prompts
+skills/                  SKILL.md reference notes (not sent to the model right now)
 agents/secure_file_tools.py    Read/write inside workspace/, writes need approval
-agents/desktop_automation.py   Launch allow-listed apps, needs approval
-agents/browser_automation.py   Browser task queue, needs approval
+agents/desktop_automation.py   App/URL launch queue, needs approval
+agents/tools.py                Tool registry the model chooses from
+agents/agent_loop.py           Model -> tool -> result loop used by chat
+agents/browser_automation.py   Playwright browser queue (not wired to a tool yet)
 agents/browser_agent.py        Playwright runner with URL safety guard
 tools/security.py        Audit log + command allowlist helpers
 dashboard/               Single-page UI
@@ -45,14 +47,18 @@ Not tracked by git: `data/` (keys, chats, audit logs), `logs/`, `workspace/`,
 ## Model
 
 `qwen2.5-coder:3b-instruct-q4_k_m` (3.1B, Q4_K_M, 1.8 GB), CPU-only on
-i5-1135G7 / 20 GB RAM. Short reply ≈ 1.3 s; ~70-word reply ≈ 12 s.
+i5-1135G7 / 20 GB RAM. Short reply â‰ˆ 1.3 s; ~70-word reply â‰ˆ 12 s.
 
 ## Current limits (roadmap)
 
-- Tool choice is still regex-based in `agents/*_automation.py` (`prepare_from_chat`).
-  Next: tool registry + Ollama native tool-calling loop so the model chooses tools.
-- Planned tools: app launch from Start-menu discovery, Brave/default browser,
-  window typing/clicking (pywinauto), local Outlook mail (pywin32).
+- The model picks tools itself: `agents/tools.py` (registry) + `agents/agent_loop.py`
+  (loop via Ollama native tool calling, with a fallback for calls written as JSON text).
+  Score it on real requests: `.venv\Scripts\python.exe scripts\eval_agent.py`
+  (12/12 with the 3B model on 2026-12-13).
+- Tools today: launch_app (allow-listed apps), search_web, open_website (chrome/edge/brave),
+  list_files, read_file, write_file. App launches and writes wait for dashboard approval.
+- Planned tools: app launch from Start-menu discovery (any installed app),
+  window typing/clicking (pywinauto), local Outlook mail (pywin32), page reading.
 
 ## Security
 

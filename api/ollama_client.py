@@ -31,3 +31,14 @@ class OllamaClient:
         if options:
             opts.update(options)
         return self._client.generate(model=self.model, prompt=prompt, stream=stream, options=opts)
+
+    def chat(self, messages, tools=None) -> Dict[str, Any]:
+        """One chat turn. Returns the assistant message as a plain dict."""
+        opts = {
+            "temperature": 0,  # tool choice should be deterministic
+            "num_ctx": config.get("performance.max_context_tokens", 8192),
+        }
+        response = self._client.chat(
+            model=self.model, messages=messages, tools=tools, options=opts
+        )
+        return response.message.model_dump()

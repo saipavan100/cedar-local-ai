@@ -32,6 +32,11 @@ APP_PATHS = {
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         str(Path.home() / "AppData/Local/Google/Chrome/Application/chrome.exe"),
     ],
+    "brave": [
+        "brave.exe",
+        r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+        str(Path.home() / "AppData/Local/BraveSoftware/Brave-Browser/Application/brave.exe"),
+    ],
     "edge": [
         "msedge.exe",
         r"C:\Program Files (x86)\Microsoft/Edge/Application/msedge.exe",
@@ -52,6 +57,8 @@ ALIASES = {
     "google chrome": "chrome",
     "edge": "edge",
     "microsoft edge": "edge",
+    "brave": "brave",
+    "brave browser": "brave",
 }
 
 LOCK = threading.Lock()
@@ -153,75 +160,23 @@ def launch_action(item):
     }
 
 
-def parse_request(text):
-    if not isinstance(text, str) or len(text) > 2000:
-        return None
-
-    value = text.strip().lower()
-
-    # Combined app launch and public URL navigation.
-    match = re.fullmatch(
-        r"(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?"
-        r"(google chrome|chrome|microsoft edge|edge)\s+"
-        r"(?:and\s+)?(?:navigate to|go to|open)\s+"
-        r"(https?://\S+?)[.! ]*",
-        text.strip(),
-        re.IGNORECASE,
-    )
-
-    if match:
-        alias = match.group(1).lower()
-        app = "chrome" if "chrome" in alias else "edge"
-        url = validate_url(match.group(2).rstrip(".,"))
-        return {"app": app, "url": url}
-
-    # Explicit app launch: "open VS Code", "launch Chrome".
-    match = re.fullmatch(
-        r"(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?"
-        r"(visual studio code|vs code|vscode|google chrome|chrome|"
-        r"microsoft edge|edge|notepad|calculator|calc|file explorer|explorer)"
-        r"[.! ]*",
-        value,
-    )
-
-    if match:
-        alias = match.group(1)
-        app = ALIASES.get(alias)
-        return {"app": app, "url": None} if app else None
-
-    # Explicit public URL: "open https://example.com in Chrome".
-    match = re.fullmatch(
-        r"(?:please\s+)?(?:open|navigate to|go to)\s+"
-        r"(https?://\S+?)(?:\s+in\s+(chrome|edge))?[.! ]*",
-        text.strip(),
-        re.IGNORECASE,
-    )
-
-    if match:
-        url = validate_url(match.group(1).rstrip(".,"))
-        app = (match.group(2) or "chrome").lower()
-        return {"app": app, "url": url}
-
-    # Small convenience for a known public site.
-    if re.fullmatch(
-        r"(?:please\s+)?(?:open|navigate to|go to)\s+"
-        r"(?:github|github\.com)[.! ]*",
-        value,
-    ):
-        return {"app": "chrome", "url": "https://github.com"}
-
-    return None
+def normalize_app(name):
+    key = str(name or "").strip().lower()
+    key = ALIASES.get(key, key)
+    if key not in APP_PATHS:
+        raise ValueError(
+            "Unknown or not allow-listed app: " + str(name)[:60] +
+            ". Allowed: " + ", ".join(sorted(APP_PATHS))
+        )
+    return key
 
 
-def prepare_from_chat(text):
-    """Return an approval message for supported explicit requests."""
-    try:
-        action = parse_request(text)
-    except ValueError as exc:
-        return "I couldn't prepare that desktop action: " + str(exc)
-
-    if action is None:
-        return None
+def queue_action(app, url=None):
+    """Queue an app launch (optionally opening a URL) for dashboard approval."""
+    action = {
+        "app": normalize_app(app),
+        "url": validate_url(url) if url else None,
+    }
 
     with LOCK:
         # Remove expired approvals and cap outstanding requests.
@@ -231,24 +186,19 @@ def prepare_from_chat(text):
                 PENDING.pop(key, None)
 
         if len(PENDING) >= 20:
-            return "There are already 20 pending desktop actions. Review them first."
+            raise ValueError("There are already 20 pending desktop actions. Review them first.")
 
         action_id = uuid.uuid4().hex
-        PENDING[action_id] = {
-            **action,
-            "expires": now + TTL_SECONDS,
-        }
+        PENDING[action_id] = {**action, "expires": now + TTL_SECONDS}
 
-    label = action["app"].upper()
-    if action.get("url"):
-        label += " ? " + action["url"]
-
+    label = action["app"] + ((" -> " + action["url"]) if action["url"] else "")
     audit("prepare", label, "awaiting_user_approval")
-    return (
-        "Desktop action prepared: " + label +
-        ". No application has been opened. Review it in the Desktop "
-        "Automation panel and explicitly approve it within five minutes."
-    )
+    return {
+        "status": "awaiting_approval",
+        "action_id": action_id,
+        "message": "Queued: open " + label +
+                   ". Approve it in the Desktop Automation panel within 5 minutes.",
+    }
 
 
 def pending_items():
