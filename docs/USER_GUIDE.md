@@ -64,12 +64,13 @@ There are no special commands. Type normally, for example:
 | write a python function to sort a list | Answers with code in the chat |
 | what files are in my workspace? | Lists `C:\LocalAI\workspace` |
 
-Tips for the small 3B model:
+Tips for the local model:
 
 - One clear request per message works best ("open notepad", then "type hello into notepad").
 - Name the app or browser if it matters ("in brave", "in edge").
 - Long explanations can take 30–60 seconds on this CPU; actions take about 5–10 seconds.
-- If it picks the wrong thing, just rephrase. In Manual mode nothing happens until you approve.
+- Cedar uses the latest message to decide whether a tool is needed; old plans are context, not new instructions.
+- In Manual mode, an action still needs approval before it runs. Reject an approval you did not ask for.
 
 ## 4. Modes (top bar)
 

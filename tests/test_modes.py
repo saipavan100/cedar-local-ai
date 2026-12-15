@@ -4,19 +4,25 @@ import pytest
 
 from agents import approvals
 from agents import desktop_automation as d
-from agents.agent_loop import run_agent
+from agents.agent_loop import ACTION_SIGNAL, run_agent
 
 
 class FakeModel:
     def __init__(self, *replies):
         self.replies = list(replies)
+        self.calls = []
 
     def chat(self, messages, tools=None):
+        self.calls.append({"messages": list(messages), "tools": tools})
         return self.replies.pop(0)
 
 
 def call(name, **args):
     return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+
+
+def action_then(*replies):
+    return FakeModel({"role": "assistant", "content": ACTION_SIGNAL}, *replies)
 
 
 DONE = {"role": "assistant", "content": "Done: Notepad is open."}
@@ -35,7 +41,7 @@ def sandbox(monkeypatch, tmp_path):
 
 
 def test_manual_queues_and_waits(sandbox):
-    run = run_agent(FakeModel(call("launch_app", app="notepad")), "open notepad", mode="manual")
+    run = run_agent(action_then(call("launch_app", app="notepad")), "open notepad", mode="manual")
     assert sandbox == []
     assert [i["label"] for i in approvals.pending_items()] == ["open notepad"]
     assert run["answer"].startswith("Waiting for your approval: open notepad")
@@ -43,7 +49,7 @@ def test_manual_queues_and_waits(sandbox):
 
 
 def test_auto_runs_and_continues(sandbox):
-    run = run_agent(FakeModel(call("launch_app", app="notepad"), DONE), "open notepad", mode="auto")
+    run = run_agent(action_then(call("launch_app", app="notepad"), DONE), "open notepad", mode="auto")
     assert sandbox == ["notepad"]
     assert approvals.pending_items() == []
     assert run["steps"][0]["result"]["status"] == "done"
@@ -52,15 +58,23 @@ def test_auto_runs_and_continues(sandbox):
 
 def test_plan_never_queues_or_runs(sandbox):
     plan = {"role": "assistant", "content": "Step 1: open Notepad."}
-    run = run_agent(FakeModel(call("launch_app", app="notepad"), plan), "open notepad", mode="plan")
+    run = run_agent(action_then(call("launch_app", app="notepad"), plan), "open notepad", mode="plan")
     assert sandbox == [] and approvals.pending_items() == []
     assert run["steps"][0]["result"]["status"] == "planned"
     assert run["answer"] == "Plan (nothing was run):\n1. open notepad"
 
 
+def test_plan_mode_does_not_force_tools_for_greeting(sandbox):
+    model = FakeModel({"role": "assistant", "content": "Hello! How can I help?"})
+    run = run_agent(model, "hello", mode="plan")
+    assert run == {"answer": "Hello! How can I help?", "steps": []}
+    assert model.calls[0]["tools"] is None
+    assert sandbox == [] and approvals.pending_items() == []
+
+
 def test_plan_still_runs_read_tools(sandbox):
     answer = {"role": "assistant", "content": "36"}
-    run = run_agent(FakeModel(call("calculate", expression="15% * 240"), answer), "15% of 240?", mode="plan")
+    run = run_agent(action_then(call("calculate", expression="15% * 240"), answer), "15% of 240?", mode="plan")
     assert run["steps"][0]["result"]["result"] == 36
 
 
@@ -84,13 +98,13 @@ def test_expired_approval_does_not_run(sandbox, monkeypatch):
 
 def test_auto_never_repeats_an_action(sandbox):
     typing = call("launch_app", app="notepad")
-    run = run_agent(FakeModel(typing, typing, typing), "open notepad", mode="auto")
+    run = run_agent(action_then(typing, typing, typing), "open notepad", mode="auto")
     assert sandbox == ["notepad"]  # ran once, not three times
     assert run["answer"] == "Done:\n- open notepad"
 
 
 def test_auto_empty_reply_reports_done(sandbox):
-    run = run_agent(FakeModel(call("launch_app", app="notepad"), {"role": "assistant", "content": ""}),
+    run = run_agent(action_then(call("launch_app", app="notepad"), {"role": "assistant", "content": ""}),
                     "open notepad", mode="auto")
     assert run["answer"] == "Done:\n- open notepad"
 
@@ -99,14 +113,14 @@ def test_plan_answer_is_written_from_steps(sandbox):
     both = {"role": "assistant", "content": "", "tool_calls": [
         {"function": {"name": "launch_app", "arguments": {"app": "notepad"}}},
         {"function": {"name": "type_text", "arguments": {"window": "Notepad", "text": "hello"}}}]}
-    run = run_agent(FakeModel(both, both), "open notepad and type hello", mode="plan")
+    run = run_agent(action_then(both, both), "open notepad and type hello", mode="plan")
     assert run["answer"] == 'Plan (nothing was run):\n1. open notepad\n2. type "hello" into Notepad'
     assert sandbox == [] and approvals.pending_items() == []
 
 
 def test_plan_collects_steps_across_rounds(sandbox):
-    model = FakeModel(call("launch_app", app="notepad"), call("type_text", window="Notepad", text="hi"),
-                      call("type_text", window="Notepad", text="hi"))
+    model = action_then(call("launch_app", app="notepad"), call("type_text", window="Notepad", text="hi"),
+                        call("type_text", window="Notepad", text="hi"))
     run = run_agent(model, "open notepad and type hi", mode="plan")
     assert run["answer"] == 'Plan (nothing was run):\n1. open notepad\n2. type "hi" into Notepad'
     assert sandbox == [] and approvals.pending_items() == []

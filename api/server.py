@@ -124,11 +124,10 @@ def send_conversation_message(conversation_id: str, req: ChatMessageRequest,
     # Chat can trigger actions (immediately in Auto mode), so it needs the signed-in session.
     approvals.authorize(authorization)
     try:
-        memory_manager.add_message(conversation_id, "user", req.content)
-
-        # The model decides whether to answer or call tools (agents/tools.py).
-        # A smaller context keeps CPU prompt processing fast on the 3B model.
+        # Build history before saving this message so the current request has one
+        # authoritative copy in the agent prompt.
         context = memory_manager.build_context(conversation_id, max_chars=12000)
+        memory_manager.add_message(conversation_id, "user", req.content)
         mode = approvals.get_mode()
         run = run_agent(ollama_client, req.content, context, mode=mode)
         answer = run["answer"] or "(The model returned no text.)"

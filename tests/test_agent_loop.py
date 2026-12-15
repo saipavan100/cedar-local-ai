@@ -1,7 +1,7 @@
 import pytest
 
 from agents import desktop_automation as desktop
-from agents.agent_loop import run_agent
+from agents.agent_loop import ACTION_SIGNAL, CONTEXT_SIGNAL, run_agent
 from agents.tools import call_tool
 
 
@@ -21,6 +21,10 @@ def native(name, **args):
     return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
 
 
+def action_then(*replies):
+    return FakeModel({"role": "assistant", "content": ACTION_SIGNAL}, *replies)
+
+
 @pytest.fixture
 def queued(monkeypatch):
     seen = []
@@ -33,26 +37,65 @@ def queued(monkeypatch):
     return seen
 
 
-def test_plain_answer_uses_no_tools(queued):
+def test_plain_answer_does_not_call_tools(queued):
     model = FakeModel({"role": "assistant", "content": "A list is mutable."})
     run = run_agent(model, "what is a python list?")
     assert run == {"answer": "A list is mutable.", "steps": []}
-    assert model.calls[0]["tools"]  # tools were offered
+    assert model.calls[0]["tools"] is None
+    assert queued == []
+
+
+def test_greeting_with_old_plan_stays_tool_free(queued):
+    context = ("RECENT CONVERSATION:\nUser: open calculator\n"
+               "Assistant: Plan (nothing was run):\n1. open calculator")
+    model = FakeModel({"role": "assistant", "content": "Hello! How can I help?"})
+    run = run_agent(model, "hello", context=context)
+    sent = model.calls[0]["messages"][1]["content"]
+    assert run == {"answer": "Hello! How can I help?", "steps": []}
+    assert model.calls[0]["tools"] is None
+    assert sent == "hello"
+    assert queued == []
+
+
+def test_stale_context_cannot_authorize_window_read(queued):
+    context = ("RECENT CONVERSATION:\nUser: open Calculator, Notepad, Settings, Spotify\n"
+               "Assistant: Plan (nothing was run):\n1. open Calculator")
+    model = FakeModel({"role": "assistant", "content": ACTION_SIGNAL}, native("list_windows"))
+    run = run_agent(model, "I said hello why are you running and planning?", context=context)
+    assert run["steps"] == []
+    assert "didn't run or queue anything" in run["answer"]
+    assert model.calls[0]["tools"] is None
+    assert model.calls[1]["tools"]
+    sent = model.calls[1]["messages"][1]["content"]
+    assert sent.index("CURRENT REQUEST") < sent.index("HISTORICAL CONTEXT")
+    assert "previous plan omitted" in sent
+    assert "1. open Calculator" not in sent
+    assert queued == []
+
+
+def test_app_mentioned_without_request_stays_tool_free(queued):
+    model = FakeModel(
+        {"role": "assistant", "content": "You mentioned Calculator, but didn't ask me to open it."},
+    )
+    run = run_agent(model, "I mentioned Calculator; I didn't ask you to open it.")
+    assert run["steps"] == []
+    assert "didn't ask me to open it" in run["answer"]
+    assert model.calls[0]["tools"] is None
     assert queued == []
 
 
 def test_native_tool_call_queues_and_stops(queued):
-    model = FakeModel(native("search_web", query="lofi beats", site="youtube", browser="brave"))
+    model = action_then(native("search_web", query="lofi beats", site="youtube", browser="brave"))
     run = run_agent(model, "play some lofi in brave")
     assert queued == [("brave", "https://www.youtube.com/results?search_query=lofi+beats")]
     assert run["answer"].startswith("Queued")
-    assert len(model.calls) == 1  # no extra model call after queuing
+    assert len(model.calls) == 2  # intent gate, then tool selection
 
 
 def test_tool_call_written_as_text_with_wrapped_args(queued):
     # Real output seen from qwen2.5-coder:3b
     text = '{"name": "launch_app", "arguments": {"app": {"type": "string", "value": "VS Code"}}}'
-    run = run_agent(FakeModel({"role": "assistant", "content": text}), "open vs code")
+    run = run_agent(action_then({"role": "assistant", "content": text}), "open vs code")
     assert queued == [("vscode", None)]
     assert run["steps"][0]["tool"] == "launch_app"
 
@@ -60,7 +103,7 @@ def test_tool_call_written_as_text_with_wrapped_args(queued):
 def test_text_tool_call_followed_by_more_text(queued):
     text = ('```json\n{"name": "launch_app", "arguments": {"app": "notepad"}}\n```\n'
             'Then:\n```python\ndef f(): return {"a": 1}\n```')
-    run_agent(FakeModel({"role": "assistant", "content": text}), "open notepad")
+    run_agent(action_then({"role": "assistant", "content": text}), "open notepad")
     assert queued == [("notepad", None)]
 
 
@@ -72,16 +115,18 @@ def test_description_wrapped_args_are_unwrapped(queued):
 
 
 def test_error_goes_back_to_model_which_recovers(queued):
-    model = FakeModel(native("launch_app", app="photoshop"), {"role": "assistant", "content": "Photoshop isn't available."})
+    model = action_then(native("launch_app", app="photoshop"),
+                        {"role": "assistant", "content": "Photoshop isn't available."})
     run = run_agent(model, "open photoshop")
     assert "error" in run["steps"][0]["result"]
     assert run["answer"] == "Photoshop isn't available."
-    assert model.calls[1]["messages"][-1]["role"] == "tool"
+    assert model.calls[2]["messages"][-1]["role"] == "tool"
 
 
 def test_invented_tool_gets_error_then_model_answers(queued):
     invented = '{"name": "convert_units", "arguments": {"value": 5}}'
-    model = FakeModel({"role": "assistant", "content": invented}, {"role": "assistant", "content": "36"})
+    model = action_then({"role": "assistant", "content": invented},
+                        {"role": "assistant", "content": "36"})
     run = run_agent(model, "what's 15 percent of 240?")
     assert "unknown tool" in run["steps"][0]["result"]["error"]
     assert run["answer"] == "36"
@@ -89,19 +134,29 @@ def test_invented_tool_gets_error_then_model_answers(queued):
 
 def test_fake_queued_text_is_retried_as_real_call(queued):
     fake = {"role": "assistant", "content": "Queued: open notepad. Approve it in the panel."}
-    model = FakeModel(fake, native("launch_app", app="notepad"))
+    model = action_then(fake, native("launch_app", app="notepad"))
     run = run_agent(model, "open notepad")
     assert queued == [("notepad", None)] and run["steps"][0]["tool"] == "launch_app"
 
 
 def test_queued_replies_hidden_from_history(queued):
-    model = FakeModel({"role": "assistant", "content": "ok"})
+    model = FakeModel({"role": "assistant", "content": CONTEXT_SIGNAL},
+                      {"role": "assistant", "content": "ok"})
     ctx = ("RECENT CONVERSATION:\nUser: open notepad\nAssistant: Queued: open notepad. Approve it.\n"
            "```\ncode\n```\nUser: thanks\nAssistant: welcome")
     run_agent(model, "hi", context=ctx)
-    sent = model.calls[0]["messages"][1]["content"]
+    sent = model.calls[1]["messages"][1]["content"]
     assert "Queued" not in sent and "code" not in sent
     assert "Assistant: (used a tool)\nUser: thanks" in sent
+
+
+def test_context_dependent_chat_has_no_tools(queued):
+    model = FakeModel({"role": "assistant", "content": CONTEXT_SIGNAL},
+                      {"role": "assistant", "content": "You asked me to explain Docker."})
+    run = run_agent(model, "what did I ask earlier?", context="User: explain Docker")
+    assert run == {"answer": "You asked me to explain Docker.", "steps": []}
+    assert model.calls[1]["tools"] is None
+    assert queued == []
 
 
 def test_fake_queued_never_reaches_user(queued):
@@ -151,15 +206,15 @@ def test_echoed_transcript_is_trimmed(queued):
 
 
 def test_invented_url_becomes_search(queued):
-    run_agent(FakeModel(native("open_website", url="https://www.lofi.fm")), "play some lofi music")
+    run_agent(action_then(native("open_website", url="https://www.lofi.fm")), "play some lofi music")
     assert queued == [("chrome", "https://www.google.com/search?q=play+some+lofi+music")]
 
 
 def test_mentioned_url_is_opened(queued):
-    run_agent(FakeModel(native("open_website", url="https://github.com", browser="brave")), "take me to github.com")
+    run_agent(action_then(native("open_website", url="https://github.com", browser="brave")), "take me to github.com")
     assert queued == [("brave", "https://github.com")]
 
 
 def test_named_dotcom_site_is_opened(queued):
-    run_agent(FakeModel(native("open_website", url="https://www.youtube.com")), "open youtube")
+    run_agent(action_then(native("open_website", url="https://www.youtube.com")), "open youtube")
     assert queued == [("chrome", "https://www.youtube.com")]
