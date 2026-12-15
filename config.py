@@ -21,7 +21,7 @@ class Config:
         return {
             "ollama": {"host": "http://localhost:11434", "model": "qwen2.5-coder:3b-instruct-q4_k_m"},
             "workspace": {"root": r"C:\LocalAI\workspace",
-                          "allowed_dirs": [r"C:\LocalAI\workspace", r"C:\LocalAI\docs", r"C:\LocalAI\scripts"]},
+                          "allowed_dirs": [r"C:\LocalAI\workspace"]},
             "security": {"read_only_mode": True, "require_approval_for_write": True, "allowed_commands": []},
             "performance": {"max_context_tokens": 8192, "temperature": 0.2, "top_p": 0.9},
         }

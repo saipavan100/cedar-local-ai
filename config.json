@@ -11,9 +11,7 @@
   "workspace": {
     "root": "C:\\LocalAI\\workspace",
     "allowed_dirs": [
-      "C:\\LocalAI\\workspace",
-      "C:\\LocalAI\\docs",
-      "C:\\LocalAI\\scripts"
+      "C:\\LocalAI\\workspace"
     ]
   },
   "security": {
