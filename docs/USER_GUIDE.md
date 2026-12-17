@@ -46,6 +46,25 @@ Choose a model showing Chat and tools. Use Manual while learning what your model
 
 Search opens results. A browser launch does not prove the page loaded. A Manual approval executes the queued action. Send a follow-up to continue if necessary. The model receives at most four tool rounds and three calls per round. It may still misunderstand a request.
 
+## Browser automation
+
+Choose Browser above the composer. For example, send these requests one at a time in the same chat.
+
+1. Search Google for "Python tutorials" in Chrome.
+2. Open the second result and summarize it.
+3. List links on this page.
+4. Click "Documentation".
+5. Scroll down.
+6. Take a screenshot.
+7. Go back.
+8. Close browser.
+
+You can combine steps such as "Search for Python tutorials in Brave and open the first result and summarize it". Direct public links and clear web searches can switch to Browser automatically. Turn the toggle off to return to desktop tasks. Use an installed Chrome, Edge or Brave browser. Cedar uses a separate temporary browser context per chat. It cannot see tabs, cookies or accounts in your regular browser. Up to three sessions can be open. Each expires after 15 minutes without a browser request. Deleting the chat closes its session.
+
+In Plan, Cedar describes the task. In Manual, approve the browser request to see results in the action card. In Auto, navigation and reading can start immediately. Clicks and fills still require approval. Check the actual page before approving. Use Fill "City" with "Hyderabad" for an ordinary text field. Do not include secrets in prompts. Requests, web excerpts and approval labels may be stored locally. Search queries and typed values may be visible to websites. A screenshot is stored in the workspace folder.
+
+Cedar reads a limited page excerpt, offers up to ten numbered links, and may miss dynamic content or sites requiring cookies. It can only target a uniquely labelled control. Downloads, sign-in, payments, form submission, verification challenges and complex sites may require manual use of your own browser. Restricted network requests can break interactive pages. If a tab was navigated manually, use Read this page to refresh the link list. If the tab was closed, start a new search.
+
 ## Windows automation
 
 Use a model with tool support. Start in Plan to inspect a proposed change. Plan still allows read-only searches.

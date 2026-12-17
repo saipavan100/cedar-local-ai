@@ -2,8 +2,8 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cedar | Local assistant</title>
-<link rel="stylesheet" href="/static/styles.css?v=4">
-<script src="/static/script.js?v=4" defer></script>
+<link rel="stylesheet" href="/static/styles.css?v=5">
+<script src="/static/script.js?v=5" defer></script>
 </head><body>
 <aside id="history">
   <div class="brand"><svg viewBox="0 0 32 32" width="30" aria-hidden="true"><path fill="currentColor" d="M16 1 6 13h6L3 23h11v7h4v-7h11l-9-10h6Z"/></svg>Cedar</div>
@@ -34,7 +34,7 @@
 </div></div>
 <h2 id="conversationTitle" hidden>New conversation</h2>
 <div id="messages" aria-live="polite"></div></section>
-<footer><div class="composer"><textarea id="prompt" rows="2" placeholder="Message Cedar" aria-label="Message Cedar"></textarea><button id="send" class="primary">Send</button></div>
+<footer><div class="browser-bar"><button id="webMode" aria-pressed="false" title="Use a separate browser window for this chat">Browser</button><span id="webHint">Use Browser to interact with a page.</span></div><div class="composer"><textarea id="prompt" rows="2" placeholder="Message Cedar" aria-label="Message Cedar"></textarea><button id="send" class="primary">Send</button></div>
 <small id="modeFooterText">Every action waits for your approval.</small></footer></main>
 <dialog id="deleteChat"><h2>Delete chat?</h2><p id="deleteTitle"></p>
 <p>This removes the conversation, summary and memory suggestions. Approved facts remain in Memory. This cannot be undone.</p>
@@ -65,6 +65,10 @@
         </section>
 
         </details>
+<details><summary>Browser controls</summary>
+<p>Turn on Browser above the message box. Each chat uses a separate Chrome, Edge or Brave window. Idle windows close after 15 minutes.</p>
+<p>Try Search Google for "Python tutorials" in Edge, then Open the second result and summarize it. Use Read this page, Scroll down, Go back, Take a screenshot or Close browser.</p>
+<p>Use Click "Help" or Fill "City" with "Hyderabad". Review the action before approving. Complete logins and submissions yourself.</p></details>
 <details><summary>Saved tasks</summary>
 <p>Save a request to reuse in this browser. Select it to review the text before sending. Keep passwords and keys out of saved tasks.</p>
 <form id="saveTask"><input id="taskName" required maxlength="48" placeholder="Task name" aria-label="Task name">

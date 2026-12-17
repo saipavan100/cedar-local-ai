@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.ollama_client import OllamaClient
 from api.runtime import select
-from agents import skill_notes
+from agents import skill_notes, browser_tasks
 from agents.tools import TOOLS
 
 Path(__file__).resolve().parents[1].joinpath("workspace").mkdir(exist_ok=True)
@@ -22,7 +22,7 @@ from agents import approvals
 from agents.agent_loop import run_agent
 from agents.approvals import register_routes as register_approval_routes
 
-app = FastAPI(title="Cedar", version="0.3.0")
+app = FastAPI(title="Cedar", version="0.4.0")
 from api.local_auth import install_auth
 install_auth(app)
 # Dashboard frontend
@@ -146,6 +146,7 @@ class ConversationCreateRequest(BaseModel):
 
 class ChatMessageRequest(BaseModel):
     content: str
+    browser: bool = False
 
 
 class MemoryProposalRequest(BaseModel):
@@ -172,6 +173,7 @@ def list_conversations():
 def delete_conversation(conversation_id: str):
     try:
         memory_manager.delete_conversation(conversation_id)
+        browser_tasks.close(conversation_id)
     except KeyError:
         raise HTTPException(404, "Conversation not found")
     return {"deleted": True}
@@ -197,7 +199,17 @@ def send_conversation_message(conversation_id: str, req: ChatMessageRequest, bac
         context = memory_manager.recall(conversation_id, req.content)
         memory_manager.add_message(conversation_id, "user", req.content)
         mode = approvals.get_mode()
-        run = run_agent(client, req.content, context, mode=mode)
+        if browser_tasks.is_browser_turn(req.content, req.browser):
+            run = browser_tasks.run_browser(conversation_id, client, req.content, mode)
+            for entry in run["steps"]:
+                action_id = entry["result"].get("action_id")
+                if action_id:
+                    with approvals.LOCK:
+                        if action_id in approvals.PENDING:
+                            approvals.PENDING[action_id]["record"] = lambda answer: memory_manager.add_message(
+                                conversation_id, "assistant", answer)
+        else:
+            run = run_agent(client, req.content, context, mode=mode)
         answer = run["answer"] or "(The model returned no text.)"
         memory_manager.add_message(conversation_id, "assistant", answer)
         background.add_task(summarize, conversation_id, client)

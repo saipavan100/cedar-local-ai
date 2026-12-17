@@ -139,7 +139,18 @@ def register_routes(app):
         if decision not in ("approve", "reject"):
             raise HTTPException(status_code=404, detail="Use approve or reject")
         try:
-            return decide(action_id, decision == "approve")
+            with LOCK:
+                pending = PENDING.get(action_id, {})
+                record = pending.get("record")
+            outcome = decide(action_id, decision == "approve")
+            if record:
+                answer = "Browser request rejected." if decision == "reject" else outcome.get("message")
+                if answer:
+                    try:
+                        record(answer)
+                    except KeyError:
+                        pass
+            return outcome
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         except ValueError as exc:

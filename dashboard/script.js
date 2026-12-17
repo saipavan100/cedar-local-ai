@@ -1,5 +1,13 @@
 const byId = id => document.getElementById(id);
 let ready = false;
+let webMode = false;
+function setWebMode(enabled) {
+    webMode = enabled;
+    byId("webMode").setAttribute("aria-pressed",String(enabled));
+    byId("webHint").textContent = enabled ? "Separate window for this chat. Clicks and fills need review." : "Use Browser to interact with a page.";
+    byId("prompt").placeholder = enabled ? 'Search for "Python docs" and open the first result' : "Message Cedar";
+}
+byId("webMode").onclick = () => {setWebMode(!webMode); byId("prompt").focus();};
 const theme = byId("theme");
 function applyTheme(dark) {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -146,6 +154,7 @@ async function openConversation(id) {
         );
 
         document.body.classList.remove("expanded");
+        setWebMode(false);
         activeConversationId = conversation.id;
         updateMemoryControls();
         refreshMemoryPanel();
@@ -172,6 +181,7 @@ async function sendMessage(text) {
     busy = true;
     promptBox.value = "";
     promptBox.style.height = "auto";
+    byId("webMode").disabled = true;
     sendButton.disabled = true;
     byId("model").disabled = byId("modeSelect").disabled = true;
 
@@ -188,12 +198,13 @@ async function sendMessage(text) {
             `/conversations/${encodeURIComponent(activeConversationId)}/messages`,
             {
                 method: "POST",
-                body: JSON.stringify({ content: text })
+                body: JSON.stringify({ content: text, browser: webMode })
             }
         );
 
         responseElement.textContent = data.response || "(Empty response)";
         if (roleLabel) roleLabel.textContent = "Cedar  /  " + data.model;
+        if (data.steps?.some(step => step.tool === "browser")) setWebMode(true);
         if (window.cedarRenderSteps) window.cedarRenderSteps(responseElement.parentElement, data.steps);
         conversationTitle.textContent =
             conversationTitle.textContent === "New conversation"
@@ -209,6 +220,7 @@ async function sendMessage(text) {
         busy = false;
         updateMemoryControls();
         refreshMemoryPanel();
+        byId("webMode").disabled = false;
         sendButton.disabled = false;
         byId("model").disabled = byId("modeSelect").disabled = false;
         promptBox.focus();
@@ -232,6 +244,7 @@ promptBox.addEventListener("input", () => {
 newChatButton.addEventListener("click", () => {
     if (busy) return;
 
+    setWebMode(false);
     activeConversationId = null;
     document.body.classList.remove("expanded");
     messages.replaceChildren();

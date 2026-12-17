@@ -16,11 +16,13 @@ The launcher generates a private key under data and opens a one-time sign-in lin
 
 If Cedar asks for a key or opens in a different browser, see [Sign in and troubleshoot access](docs/USER_GUIDE.md#sign-in).
 
+For guided browsing, turn on **Browser** above the message box. See [Browser automation](docs/USER_GUIDE.md#browser-automation) for examples, privacy and limits.
+
 Select the model from the top bar. Refresh models after installing a new one. The saved selection overrides the default model in config.json. If that model disappears Cedar tries the configured default and other installed chat models. Local models that lack reported tool support run in chat-only mode. Chat quality, speed, context limits and tool accuracy depend on your model. Model downloads are managed in Ollama.
 
 ## Controls
 
-See [Windows automation](docs/USER_GUIDE.md#windows-automation) for laptop searches, saved tasks and software management. Manual asks before actions. Plan allows reads and previews actions. Auto can launch programs, type and write files immediately. Managed software installation and user PATH changes always show an approval card. Watch Auto sessions and switch to Manual before handling sensitive material. Window text, documents and skills can mislead an AI. Search opens a results page. It does not read the results or control arbitrary websites. No general terminal, Git push or executable plugin installation is exposed to the model.
+See [Windows automation](docs/USER_GUIDE.md#windows-automation) for laptop searches, saved tasks and software management. Manual asks before actions. Plan allows reads and previews actions. Auto can launch programs, type and write files immediately. Managed software installation and user PATH changes always show an approval card. Watch Auto sessions and switch to Manual before handling sensitive material. Window text, documents and skills can mislead an AI. Basic search opens a results page. Browser mode can read and interact with public pages in its own window. No general terminal, Git push or executable plugin installation is exposed to the model.
 
 Settings contains pending approvals, memory, skills and registered tools. See docs/USER_GUIDE.md for examples and docs/ROUTING_TRIAL.md for evaluation.
 

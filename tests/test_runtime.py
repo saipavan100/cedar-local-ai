@@ -121,3 +121,18 @@ def test_legacy_title(tmp_path):
     with manager.connect() as conn:
         conn.execute("UPDATE conversations SET title='New conversation'")
     assert MemoryManager(db_path=db).list_conversations()[0]["title"] == "Find a file named sai"
+
+
+def test_browser_approval_saved_in_chat(api, monkeypatch,tmp_path):
+    from agents import browser_tasks as web
+    monkeypatch.setattr(approvals,"AUDIT_FILE",tmp_path/"log")
+    monkeypatch.setattr(approvals,"get_mode",lambda:"manual")
+    monkeypatch.setattr(web.BrowserAgent,"execute",lambda self,task:{"message":"Read a test page"})
+    cid=api.post("/conversations",json={}).json()["id"]
+    try:
+        run=api.post(f"/conversations/{cid}/messages",json={"content":"open https://1.1.1.1/","browser":True}).json()
+        action=run["steps"][0]["result"]["action_id"]
+        assert api.post(f"/approvals/{action}/approve").json()["message"]=="Read a test page"
+        assert api.get("/conversations/"+cid).json()["messages"][-1]["content"]=="Read a test page"
+    finally:
+        web.close(cid)
