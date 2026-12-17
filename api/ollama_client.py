@@ -17,6 +17,7 @@ class OllamaClient:
             raise ValueError(f"Refusing non-local Ollama host: {host}")
         self.host = host
         self.model = model
+        self.native_router = model.startswith(("qwen3:4b-instruct", "qwen2.5:3b"))
         self._client = Client(host=host)
 
     def list_models(self) -> Dict[str, Any]:

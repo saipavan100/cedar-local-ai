@@ -96,7 +96,7 @@ def install_auth(app: FastAPI):
             path.startswith("/tools/files/") or
             path.startswith("/approvals") or
             path.startswith("/settings/") or
-            path.startswith("/conversations/")
+            path.split("/")[1] in {"conversations", "memory", "generate"}
         )
 
         if protected:
@@ -114,6 +114,11 @@ def install_auth(app: FastAPI):
                             (b"authorization", ("Bearer " + key).encode("latin-1"))
                         )
                         request.scope["headers"] = headers
+
+            key = _api_key()
+            supplied = dict(headers).get(b"authorization", b"")
+            if not key or not hmac.compare_digest(supplied, ("Bearer " + key).encode()):
+                return JSONResponse({"detail": "Sign in required"}, status_code=401)
 
         return await call_next(request)
 
