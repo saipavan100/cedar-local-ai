@@ -1,4 +1,6 @@
-﻿const promptBox = document.getElementById("prompt");
+const byId = id => document.getElementById(id);
+let ready = false;
+const promptBox = document.getElementById("prompt");
 const sendButton = document.getElementById("send");
 const messages = document.getElementById("messages");
 const welcome = document.getElementById("welcome");
@@ -48,8 +50,9 @@ async function apiRequest(url, options = {}) {
     });
 
     if (!response.ok) {
-        const detail = await response.text();
-        throw new Error(`Server error ${response.status}: ${detail}`);
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 401 && !byId("login").open) byId("login").showModal();
+        throw new Error(data.detail || "Request failed");
     }
 
     return response.json();
@@ -97,6 +100,7 @@ async function openConversation(id) {
             `/conversations/${encodeURIComponent(id)}`
         );
 
+        document.body.classList.remove("expanded");
         activeConversationId = conversation.id;
         updateMemoryControls();
         refreshMemoryPanel();
@@ -118,11 +122,13 @@ async function openConversation(id) {
 
 async function sendMessage(text) {
     if (busy || !text.trim()) return;
+    if (!ready) { byId("notice").hidden = false; return; }
 
     busy = true;
     promptBox.value = "";
     promptBox.style.height = "auto";
     sendButton.disabled = true;
+    byId("model").disabled = byId("modeSelect").disabled = true;
 
     addMessage("user", text);
     const responseElement = addMessage("assistant", "Thinking...");
@@ -142,6 +148,7 @@ async function sendMessage(text) {
         );
 
         responseElement.textContent = data.response || "(Empty response)";
+        if (roleLabel) roleLabel.textContent = "Cedar  /  " + data.model;
         if (window.cedarRenderSteps) window.cedarRenderSteps(responseElement.parentElement, data.steps);
         conversationTitle.textContent =
             conversationTitle.textContent === "New conversation"
@@ -152,11 +159,13 @@ async function sendMessage(text) {
     } catch (error) {
         if (roleLabel) roleLabel.textContent = "CONNECTION ERROR";
         responseElement.textContent = error.message;
+        if (!promptBox.value) promptBox.value = text;
     } finally {
         busy = false;
         updateMemoryControls();
         refreshMemoryPanel();
         sendButton.disabled = false;
+        byId("model").disabled = byId("modeSelect").disabled = false;
         promptBox.focus();
     }
 }
@@ -179,6 +188,7 @@ newChatButton.addEventListener("click", () => {
     if (busy) return;
 
     activeConversationId = null;
+    document.body.classList.remove("expanded");
     messages.replaceChildren();
     welcome.hidden = false;
     promptBox.value = "";
@@ -189,15 +199,11 @@ newChatButton.addEventListener("click", () => {
 
 document.querySelectorAll(".suggestion").forEach(button => {
     button.addEventListener("click", () => {
-        sendMessage(button.dataset.prompt);
+        promptBox.value = button.dataset.prompt;
+        promptBox.focus();
     });
 });
 
-refreshConversationList().catch(error => {
-    console.error("Could not load conversations:", error);
-});
-// Phase 2C: controlled memory UI
-// Model-generated content is always rendered using textContent.
 const suggestMemoriesButton = document.getElementById("suggestMemories");
 const memoryStatus = document.getElementById("memoryStatus");
 const pendingMemories = document.getElementById("pendingMemories");
@@ -242,6 +248,17 @@ function renderMemoryItem(item, isPending) {
 
         actions.append(approve, reject);
         card.appendChild(actions);
+    } else {
+        const forget = document.createElement("button");
+        forget.textContent = "Forget";
+        forget.onclick = async () => {
+            if (!confirm("Remove this saved fact? Existing chats and summaries will remain.")) return;
+            try {
+                await apiRequest("/memory/facts/" + item.id, {method:"DELETE"});
+                await refreshMemoryPanel();
+            } catch (e) { memoryStatus.textContent = e.message; }
+        };
+        card.appendChild(forget);
     }
 
     return card;
@@ -346,7 +363,6 @@ if (newChatButton) {
 }
 
 updateMemoryControls();
-refreshMemoryPanel();
 
 // Cedar approvals and mode (one queue for every action).
 // Model-generated text is always rendered with textContent.
@@ -437,7 +453,6 @@ refreshMemoryPanel();
         const reject = el("button", "memory-action reject", "Reject");
         actions.append(approve, reject);
         card.appendChild(actions);
-
         async function decide(decision) {
             if (card.dataset.approvalState !== "pending") return;
             setApprovalState(id, "deciding", decision === "approve" ? "Approving..." : "Rejecting...");
@@ -485,6 +500,7 @@ refreshMemoryPanel();
                 }
             });
             list.replaceChildren(...data.items.map(item => approvalCard(item.id, item.label)));
+            byId("settings").textContent = data.items.length ? "Settings (" + data.items.length + ")" : "Settings";
             status.textContent = data.items.length
                 ? `${data.items.length} action(s) waiting.`
                 : "No pending actions.";
@@ -532,8 +548,99 @@ refreshMemoryPanel();
         }
     });
 
-    call("/settings/mode").then(data => showMode(data.mode)).catch(() => showMode("manual"));
+    window.addEventListener("cedar-authenticated", () =>
+        call("/settings/mode").then(data => showMode(data.mode)).catch(() => showMode("manual")));
     window.addEventListener("cedar-authenticated", refresh);
     (window.cedarAuthReady || Promise.resolve()).then(refresh);
     setInterval(refresh, 5000);
 })();
+
+async function loadModels(model) {
+    if (busy) return;
+    const picker = byId("model");
+    const notice = byId("notice");
+    picker.disabled = true;
+    ready = false;
+    try {
+        const data = await apiRequest("/settings/models", model ?
+            {method:"POST", body:JSON.stringify({model})} : {});
+        picker.replaceChildren(...data.models.map(name => new Option(name, name)));
+        picker.value = data.selected;
+        byId("runtime").textContent = "Ollama connected";
+        byId("route").textContent = data.tools ? "Chat and tools" : "Chat only";
+        notice.hidden = data.tools;
+        notice.textContent = data.tools ? "" : "This model supports chat only. Choose a tool model to run actions.";
+        ready = true;
+    } catch (error) {
+        byId("runtime").textContent = "Model unavailable";
+        byId("route").textContent = "";
+        notice.hidden = false;
+        notice.textContent = error.message + " Open Chats to refresh models.";
+    } finally { picker.disabled = false; }
+}
+
+function renderSkills(data) {
+    byId("tools").textContent = data.tools.join(", ");
+    byId("skills").replaceChildren(...data.skills.map(name => {
+        const button = document.createElement("button");
+        button.textContent = name;
+        button.onclick = () => {
+            promptBox.value = "/skill " + name + " " + promptBox.value;
+            byId("drawer").close();
+            promptBox.focus();
+        };
+        const row = document.createElement("div");
+        row.className = "row";
+        const remove = document.createElement("button");
+        remove.textContent = "Remove";
+        remove.onclick = async () => {
+            if (!confirm("Remove skill " + name + "?")) return;
+            try {
+                renderSkills(await apiRequest("/settings/skills/" + encodeURIComponent(name), {method:"DELETE"}));
+                byId("skillStatus").textContent = "Removed " + name;
+            } catch (e) { byId("skillStatus").textContent = e.message; }
+        };
+        row.append(button, remove);
+        return row;
+    }));
+}
+byId("install").onsubmit = async event => {
+    event.preventDefault();
+    const file = byId("file").files[0];
+    try {
+        if (!file || file.size > 8192 || !/\.md$/i.test(file.name)) throw Error("Choose a Markdown file up to 8 KB.");
+        const content = await file.text();
+        const name = byId("skillName").value;
+        renderSkills(await apiRequest("/settings/skills", {method:"POST",body:JSON.stringify({name,content})}));
+        byId("skillStatus").textContent = "Installed " + name;
+        byId("install").reset();
+    } catch (error) { byId("skillStatus").textContent = error.message; }
+};
+byId("settings").onclick = () => {
+    byId("drawer").showModal();
+    apiRequest("/settings/skills").then(renderSkills).catch(e => byId("skillStatus").textContent = e.message);
+};
+byId("close").onclick = () => byId("drawer").close();
+byId("model").onchange = event => loadModels(event.target.value);
+byId("refresh").onclick = () => loadModels();
+byId("toggleHistory").onclick = () => document.body.classList.toggle("expanded");
+byId("logout").onclick = async () => {
+    await apiRequest("/auth/logout", {method:"POST"});
+    location.reload();
+};
+byId("login").oncancel = e => e.preventDefault();
+byId("signin").onsubmit = async event => {
+    event.preventDefault();
+    try {
+        await apiRequest("/auth/login",{method:"POST",body:JSON.stringify({api_key:byId("key").value.trim()})});
+        location.reload();
+    } catch (e) { byId("loginError").textContent = e.message; }
+};
+apiRequest("/auth/status").then(data => {
+    if (!data.authenticated) return byId("login").showModal();
+    window.cedarAuthenticated = true;
+    window.dispatchEvent(new Event("cedar-authenticated"));
+    refreshConversationList().catch(e => showError(e.message));
+    refreshMemoryPanel();
+    loadModels();
+}).catch(e => showError(e.message));

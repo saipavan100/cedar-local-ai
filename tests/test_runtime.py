@@ -1,0 +1,97 @@
+from fastapi.testclient import TestClient
+import pytest
+from api import local_auth, runtime, server
+from api.ollama_client import OllamaClient
+from agents import approvals, skill_notes
+from agents.agent_loop import extract_calls
+from agents.tools import call_tool
+from memory.manager import MemoryManager
+
+
+class Runtime:
+    def inventory(self):
+        return [{"model": "remote", "remote_host": "cloud"}, {"model":"embed"},
+                {"model":"custom"}, {"model":"plain"}]
+
+    def inspect_model(self, name):
+        return {"capabilities": {"custom":["completion","tools"], "embed":["embedding"],
+                                 "plain":["completion"]}[name]}
+
+    def chat(self, messages, tools=None):
+        if self.chat_only:
+            assert tools is None
+            return {"content":"Chat only"}
+        assert tools
+        return {"content":"Hello from Cedar"}
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    key = tmp_path / "key"
+    key.write_text("test-key")
+    monkeypatch.setattr(local_auth, "API_KEY_FILE", key)
+    monkeypatch.setattr(approvals, "KEY_FILE", key)
+    monkeypatch.setattr(local_auth, "SECRET_FILE", tmp_path / "secret")
+    monkeypatch.setattr(runtime, "CHOICE", tmp_path / "choice")
+    monkeypatch.setattr(server, "ollama_client", Runtime())
+    monkeypatch.setattr(server, "memory_manager", MemoryManager(db_path=tmp_path/"db"))
+    monkeypatch.setattr(skill_notes, "ROOT", tmp_path/"notes")
+    client = TestClient(server.app)
+    assert client.get("/settings/models").status_code == 401
+    assert client.post("/auth/login", json={"api_key":"test-key"}).status_code == 200
+    return client
+
+
+def test_models(api):
+    data = api.get("/settings/models").json()
+    assert data["selected"] == "custom" and data["tools"]
+    assert "remote" not in data["models"]
+    for model in ["embed", "remote", "missing"]:
+        assert api.post("/settings/models", json={"model":model}).status_code == 400
+    assert not api.post("/settings/models", json={"model":"plain"}).json()["tools"]
+    assert api.get("/settings/models").json()["selected"] == "plain"
+    cid = api.post("/conversations", json={}).json()["id"]
+    result = api.post(f"/conversations/{cid}/messages", json={"content":"Hello"})
+    assert result.json()["response"] == "Chat only"
+
+
+def test_skills(api):
+    data = {"name":"review", "content":"Look for regressions."}
+    assert api.post("/settings/skills", json=data).json()["skills"] == ["review"]
+    assert api.post("/settings/skills", json=data).status_code == 409
+    assert api.delete("/settings/skills/review").json()["skills"] == []
+    for name in ["../x", "con", "a.py"]:
+        assert api.post("/settings/skills", json={**data, "name":name}).status_code == 400
+
+
+def test_scoped_recall(tmp_path):
+    m = MemoryManager(db_path=tmp_path/"db")
+    cid = m.create_conversation()["id"]
+    other = m.create_conversation()["id"]
+    m.add_message(cid, "user", "Orchid release is Friday.")
+    m.add_message(other, "user", "Orchid is private.")
+    for i in range(18):
+        m.add_message(cid, "user", f"Recent {i}")
+    context = m.recall(cid, 'Orchid OR "*', 1800)
+    assert "private." not in context and "Recent 17" in context and len(context) <= 1800
+    if m.searchable:
+        assert "Friday" in context
+    m.searchable = False
+    assert "Recent 17" in m.recall(cid,"Orchid")
+
+
+def test_tool_examples_and_arithmetic():
+    assert not extract_calls({"content":'{"name":"launch_app","arguments":{"app":"Chrome"}}',
+                              "_native_only": True})
+    assert not extract_calls({"tool_calls":[{}]})
+    assert "error" in call_tool("calculate", {"expression":"((9^99)^99)^99"})
+    with pytest.raises(ValueError):
+        OllamaClient(host="http://localhost.example.com")
+
+
+def test_forget(api):
+    fact = api.post("/memory/proposals", json={"content":"Use Python"}).json()
+    api.post("/memory/proposals/" + str(fact["id"]) + "/decision", json={"approved":True})
+    saved = api.get("/memory/facts").json()[0]
+    assert api.delete("/memory/facts/" + str(saved["id"])).status_code == 200
+    assert not api.get("/memory/facts").json()

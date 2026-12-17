@@ -1,34 +1,48 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#101014">
-    <title>Cedar AI Studio</title>
-    <link rel="stylesheet" href="/static/styles.css?v=cedar-green-2">
-</head>
-<body>
-<div class="app">
-
-    <aside class="sidebar">
-        <div class="brand">
-            <div class="brand-icon">C</div>
-            <div>
-                <h2>CEDAR</h2>
-                <span>Private AI workspace</span>
-            </div>
-        </div>
-
-        <button id="newChat" class="new-chat">+  New conversation</button>
-
-        <div class="side-label conversation-heading">CONVERSATIONS</div>
-        <div id="conversationList" class="conversation-list"></div>
-
-        <div class="side-label memory-heading">MEMORY</div>
-        <section class="memory-panel">
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cedar | Local assistant</title>
+<link rel="stylesheet" href="/static/styles.css?v=3">
+<script src="/static/script.js?v=3" defer></script>
+</head><body>
+<aside id="history">
+  <div class="brand"><svg viewBox="0 0 32 32" width="30" aria-hidden="true"><path fill="currentColor" d="M16 1 6 13h6L3 23h11v7h4v-7h11l-9-10h6Z"/></svg>Cedar</div>
+  <button id="newChat" class="primary">New chat</button>
+  <h3>Recent chats</h3><div id="conversationList"></div>
+  <div class="runtime"><strong id="runtime">Checking Ollama</strong><small id="route"></small>
+  <button id="refresh">Refresh models</button></div>
+</aside>
+<main>
+<header><button id="toggleHistory">Chats</button>
+<select id="model" aria-label="Local model"><option>Choose model</option></select>
+<div class="spacer"></div>
+<select id="modeSelect" aria-label="Action mode"><option value="manual">Manual</option><option value="auto">Auto</option><option value="plan">Plan</option></select>
+<button id="settings">Settings</button></header>
+<div id="notice" role="status" hidden></div>
+<section id="chat">
+<div id="welcome">
+<div class="kicker">LOCAL ASSISTANT</div>
+<h1>How can I help?</h1>
+<p>Ask a question or describe a task in your own words.</p>
+<div class="suggestions">
+<button class="suggestion" data-prompt="Search for Python tutorials in Brave."><b>Search in Brave</b>Find Python tutorials</button>
+<button class="suggestion" data-prompt="Which windows are open right now?"><b>Check my desktop</b>List open windows</button>
+<button class="suggestion" data-prompt="List the files in my workspace."><b>Explore files</b>See my workspace</button>
+<button class="suggestion" data-prompt="Write a Python function that removes duplicate lines."><b>Write code</b>Remove duplicate lines</button>
+</div></div>
+<h2 id="conversationTitle" hidden>New conversation</h2>
+<div id="messages" aria-live="polite"></div></section>
+<footer><div class="composer"><textarea id="prompt" rows="2" placeholder="Message Cedar" aria-label="Message Cedar"></textarea><button id="send" class="primary">Send</button></div>
+<small id="modeFooterText">Every action waits for your approval.</small></footer></main>
+<dialog id="drawer">
+<div class="row"><h2>Settings</h2><button id="close">Close</button></div>
+<details open><summary>Actions</summary>
+<strong id="modeFooterTitle">Manual mode</strong><p id="approvalStatus"></p><div id="approvalList"></div></details>
+<details><summary>Memory</summary>
+<p>History stays in this chat. Approved facts are shared across chats.</p><section class="memory-panel">
             <button id="suggestMemories" class="memory-suggest" disabled
                 title="Cedar reads the open conversation and proposes facts to remember">
-                + Find facts to remember
+                Find facts to remember
             </button>
             <div id="memoryStatus" class="memory-status">
                 Open a conversation, then Cedar can propose facts to remember in every chat.
@@ -45,242 +59,18 @@
             </div>
         </section>
 
-        <div class="sidebar-bottom">
-            <div class="connection">
-                <span class="dot"></span>
-                <div>
-                    <strong>Local runtime</strong>
-                    <small>Ollama | Connected</small>
-                </div>
-            </div>
-            <div class="privacy">Your prompts stay on this machine.</div>
-        </div>
-    </aside>
-
-    <main class="main">
-        <header class="topbar">
-            <div>
-                <span class="eyebrow">CEDAR / WORKSPACE</span>
-                <h3 id="conversationTitle">New conversation</h3>
-            </div>
-            <div class="model-pill">
-                <span class="dot"></span>
-                Qwen 2.5 Coder | 3B
-            </div>
-            <label class="mode-picker" title="Manual: approve each action. Auto: actions run immediately. Plan: read and plan only.">
-                Mode
-                <select id="modeSelect" aria-label="Cedar mode">
-                    <option value="manual">Manual</option>
-                    <option value="auto">Auto</option>
-                    <option value="plan">Plan</option>
-                </select>
-            </label>
-        </header>
-
-        <section id="chat" class="chat">
-            <div id="welcome" class="welcome">
-                <div class="welcome-icon">C</div>
-                <div class="welcome-kicker">YOUR PRIVATE AI ON THIS LAPTOP</div>
-                <h1>What should I do?</h1>
-                <p>Ask anything, or tell me to open apps, search, type or read windows.</p>
-
-                <div class="suggestions">
-                    <button class="suggestion" data-prompt="Open Outlook">
-                        <strong>Open Outlook</strong>
-                        <span>Launch any installed app</span>
-                    </button>
-                    <button class="suggestion" data-prompt="Find lofi music on YouTube in Brave">
-                        <strong>Play some music</strong>
-                        <span>Search YouTube in Brave</span>
-                    </button>
-                    <button class="suggestion" data-prompt="Which windows are open on my screen?">
-                        <strong>What's open?</strong>
-                        <span>List and read windows</span>
-                    </button>
-                    <button class="suggestion" data-prompt="Write a Python function that removes duplicate lines from a file.">
-                        <strong>Write code</strong>
-                        <span>Answers stay in the chat</span>
-                    </button>
-                </div>
-            </div>
-            <div id="messages" class="messages"></div>
-        </section>
-
-        <footer class="composer-area">
-            <div class="composer">
-                <textarea id="prompt" rows="1"
-                    placeholder="Message Cedar..."></textarea>
-                <button id="send" class="send-button"
-                    aria-label="Send message">Send</button>
-            </div>
-            <p class="disclaimer">
-                Enter to send · Shift + Enter for a new line · Local model responses can make mistakes.
-            </p>
-        </footer>
-    </main>
-
-    <aside class="approval-sidebar">
-        <div class="approval-header">
-            <div>
-                <span class="eyebrow">CONTROL CENTER</span>
-                <h2>Approvals</h2>
-            </div>
-            <div class="approval-indicator">LIVE</div>
-        </div>
-
-        <section class="approval-section" id="approvalPanel">
-            <div class="section-heading">
-                <div class="section-icon desktop-icon"></div>
-                <div>
-                    <h3>Pending actions</h3>
-                    <p>Apps, typing, websites and file writes</p>
-                </div>
-            </div>
-
-            <div id="approvalStatus" class="approval-status">
-                Sign in to see pending actions.
-            </div>
-
-            <div id="approvalList" class="approval-list"></div>
-        </section>
-
-        <div class="approval-footer">
-            <span class="security-dot"></span>
-            <div>
-                <strong id="modeFooterTitle">Manual mode</strong>
-                <small id="modeFooterText">Every action waits for your approval.</small>
-            </div>
-        </div>
-    </aside>
-
-</div>
-
-<script>
-window.cedarAuthenticated = false;
-window.cedarAuthReady = fetch("/auth/status", {credentials: "same-origin"})
-    .then(response => response.ok ? response.json() : {authenticated: false})
-    .then(result => {
-        window.cedarAuthenticated = !!result.authenticated;
-        return window.cedarAuthenticated;
-    })
-    .catch(() => {
-        window.cedarAuthenticated = false;
-        return false;
-    });
-</script>
-<script src="/static/script.js?v=cedar-green-20261213" defer></script>
-<script id="cedar-central-login-repair">
-(function () {
-    "use strict";
-
-    function cedarSetupLogin() {
-        const topbar = document.querySelector(".topbar");
-        if (!topbar) {
-            console.error("Cedar login: .topbar was not found.");
-            return;
-        }
-
-        let panel = document.getElementById("cedar-session-controls");
-        if (!panel) {
-            panel = document.createElement("div");
-            panel.id = "cedar-session-controls";
-            panel.innerHTML =
-                '<input id="cedar-session-key" type="password" ' +
-                'autocomplete="current-password" placeholder="Cedar API key" ' +
-                'aria-label="Cedar API key">' +
-                '<button id="cedar-session-login" type="button">Sign in</button>' +
-                '<span id="cedar-session-status" role="status">Not authenticated</span>';
-            topbar.appendChild(panel);
-        }
-
-        const keyInput = document.getElementById("cedar-session-key");
-        const loginButton = document.getElementById("cedar-session-login");
-        const status = document.getElementById("cedar-session-status");
-
-        function setAuthenticated(value) {
-            window.cedarAuthenticated = !!value;
-            status.textContent = value ? "Signed in" : "Not signed in";
-            status.dataset.ok = value ? "1" : "0";
-            if (keyInput) keyInput.hidden = !!value;
-            if (loginButton) loginButton.hidden = !!value;
-
-            if (value) {
-                window.dispatchEvent(new Event("cedar-authenticated"));
-            }
-        }
-
-        async function checkSession() {
-            try {
-                const response = await fetch("/auth/status", {
-                    method: "GET",
-                    credentials: "same-origin",
-                    cache: "no-store"
-                });
-                if (!response.ok) {
-                    setAuthenticated(false);
-                    return;
-                }
-                const data = await response.json();
-                setAuthenticated(data.authenticated === true);
-            } catch (error) {
-                setAuthenticated(false);
-                status.textContent = "Cannot reach Cedar";
-                console.error("Cedar session check failed:", error);
-            }
-        }
-
-        async function signIn() {
-            const apiKey = keyInput.value.trim();
-            if (!apiKey) {
-                status.textContent = "Enter your Cedar API key";
-                keyInput.focus();
-                return;
-            }
-
-            loginButton.disabled = true;
-            status.textContent = "Signing in...";
-
-            try {
-                const response = await fetch("/auth/login", {
-                    method: "POST",
-                    credentials: "same-origin",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ api_key: apiKey })
-                });
-
-                const data = await response.json().catch(() => ({}));
-
-                if (!response.ok || data.authenticated !== true) {
-                    setAuthenticated(false);
-                    status.textContent = data.detail || "Sign in failed";
-                    return;
-                }
-
-                keyInput.value = "";
-                setAuthenticated(true);
-            } catch (error) {
-                setAuthenticated(false);
-                status.textContent = "Cannot reach Cedar";
-                console.error("Cedar login failed:", error);
-            } finally {
-                loginButton.disabled = false;
-            }
-        }
-
-        loginButton.addEventListener("click", signIn);
-        keyInput.addEventListener("keydown", function (event) {
-            if (event.key === "Enter") signIn();
-        });
-
-        checkSession();
-    }
-
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", cedarSetupLogin);
-    } else {
-        cedarSetupLogin();
-    }
-})();
-</script>
-</body>
-</html>
+        </details>
+<details><summary>Skills and tools</summary>
+<p>Import a trusted Markdown instruction file up to 8 KB. Select a saved skill to use it in your next message.</p>
+<form id="install"><input required id="skillName" placeholder="Skill name" aria-label="Skill name" pattern="[a-z][a-z0-9_\-]{0,39}">
+<input id="file" required type="file" accept=".md" aria-label="Markdown file"><button>Install skill</button></form>
+<p id="skillStatus" role="status"></p><div id="skills"></div><h3>Registered tools</h3><p id="tools"></p></details>
+<details><summary>Local model</summary><p>Install models in Ollama, then refresh the list. For this laptop try</p><code>ollama pull qwen3:4b-instruct-2507-q4_K_M</code>
+<p>Models without reported tool support can answer questions only.</p></details>
+<button id="logout">Sign out</button>
+</dialog>
+<dialog id="login"><h2>Sign in to Cedar</h2>
+<p>Run Start-Cedar.ps1 or use the key in data/api_auth_key.txt.</p>
+<form id="signin"><input type="password" required autocomplete="current-password" id="key" aria-label="Cedar API key"><button class="primary">Sign in</button></form>
+<p id="loginError" role="alert"></p></dialog>
+</body></html>

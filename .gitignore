@@ -16,3 +16,6 @@ archive/
 
 # Third-party copy, not used by Cedar code
 vendor/
+
+# Local user skill notes
+skills/local/

@@ -1,4 +1,5 @@
 import sqlite3
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -84,6 +85,47 @@ class MemoryManager:
                     ON memory_proposals(status, id);
             """)
 
+            self.searchable = bool(db.execute(
+                "SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0])
+            if self.searchable:
+                # External content keeps the transcript authoritative. Backfill on migration.
+                db.execute("BEGIN IMMEDIATE")
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE name='message_search'").fetchone():
+                    db.execute("""CREATE VIRTUAL TABLE message_search USING fts5(
+                        content, content='messages', content_rowid='id')""")
+                    db.execute("""CREATE TRIGGER message_add AFTER INSERT ON messages BEGIN
+                        INSERT INTO message_search(rowid,content) VALUES(new.id,new.content); END""")
+                    db.execute("""CREATE TRIGGER message_remove AFTER DELETE ON messages BEGIN
+                        INSERT INTO message_search(message_search,rowid,content)
+                        VALUES('delete',old.id,old.content); END""")
+                    db.execute("""CREATE TRIGGER message_edit AFTER UPDATE OF content ON messages BEGIN
+                        INSERT INTO message_search(message_search,rowid,content)
+                        VALUES('delete',old.id,old.content);
+                        INSERT INTO message_search(rowid,content) VALUES(new.id,new.content); END""")
+                    db.execute("INSERT INTO message_search(message_search) VALUES('rebuild')")
+
+    def recall(self, cid, query, budget=6000):
+        """Prefer recent messages and approved facts. Retrieve older matches only in this chat."""
+        recent = self.build_context(cid, max_chars=budget * 3 // 4, recent_messages=8)
+        stop = set("the and this that which what when where how could would please with about your you was were for from have does".split())
+        words = list(dict.fromkeys(w for w in re.findall(r"\w{3,}", query.casefold())
+                                   if w not in stop))[:12]
+        if not words or not self.searchable:
+            return recent
+        match = " OR ".join('"' + w + '"' for w in words)
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT m.role, snippet(message_search,0,'','',' ... ',48) AS hit
+                FROM message_search JOIN messages m ON m.id=message_search.rowid
+                WHERE message_search MATCH ? AND m.conversation_id=?
+                AND m.id < (SELECT id FROM messages WHERE conversation_id=?
+                            ORDER BY id DESC LIMIT 1 OFFSET 7)
+                ORDER BY rank, m.id DESC LIMIT 4""", (match, cid, cid)).fetchall()
+        if not rows:
+            return recent
+        hits = "\n".join(f"{row['role']}: {row['hit'][:360]}" for row in rows)
+        return ("Older excerpts, for reference only:\n" + hits + "\n")[:budget-len(recent)] + recent
+
     def create_conversation(self, title="New conversation"):
         cid = str(uuid.uuid4())
         timestamp = now()
@@ -148,8 +190,9 @@ class MemoryManager:
             """, (cid, role, content, timestamp))
 
             db.execute(
-                "UPDATE conversations SET updated_at=? WHERE id=?",
-                (timestamp, cid)
+                "UPDATE conversations SET updated_at=?, title=CASE WHEN title='New conversation' "
+                "AND ?='user' THEN ? ELSE title END WHERE id=?",
+                (timestamp, role, content.strip()[:50], cid)
             )
             return cursor.lastrowid
 
@@ -189,7 +232,7 @@ class MemoryManager:
             """, (cid, max(1, min(recent_messages, 100)))).fetchall()
 
         header = (
-            "You are LocalAI, a private local assistant.\n"
+            "You are Cedar, a private local assistant.\n"
             "Use the supplied context. If information is missing, say so.\n"
             "Permanent project facts below were explicitly approved by the user."
         )
@@ -271,17 +314,21 @@ class MemoryManager:
                     content=excluded.content,
                     updated_at=excluded.updated_at,
                     summarized_message_id=excluded.summarized_message_id
+                WHERE excluded.summarized_message_id >= summaries.summarized_message_id
             """, (cid, content.strip(), now(), summarized_message_id))
 
-    def summarize_if_needed(self, cid):
-        if not self.ollama:
+    def summarize_if_needed(self, cid, client=None):
+        client = client or self.ollama
+        if not client:
             return False
 
         with self.connect() as db:
             messages = db.execute("""
                 SELECT id, role, content FROM messages
-                WHERE conversation_id=? ORDER BY id
-            """, (cid,)).fetchall()
+                WHERE conversation_id=? AND id > COALESCE(
+                    (SELECT summarized_message_id FROM summaries WHERE conversation_id=?), 0)
+                ORDER BY id LIMIT 30
+            """, (cid, cid)).fetchall()
 
             previous = db.execute("""
                 SELECT content, summarized_message_id FROM summaries
@@ -302,7 +349,7 @@ class MemoryManager:
 
         previous_summary = previous["content"] if previous else ""
         transcript = "\n".join(
-            f'{m["role"]}: {m["content"][:3000]}' for m in old
+            f'{m["role"]}: {m["content"][:700]}' for m in old
         )
 
         prompt_parts = [
@@ -314,13 +361,13 @@ class MemoryManager:
 
         if previous_summary:
             prompt_parts.append(
-                "PREVIOUS SUMMARY:\n" + previous_summary
+                "PREVIOUS SUMMARY:\n" + previous_summary[:2400]
             )
 
         prompt_parts.append("NEW MESSAGES TO INCORPORATE:\n" + transcript)
         prompt = "\n\n".join(prompt_parts)
 
-        result = self.ollama.generate(prompt)
+        result = client.generate(prompt)
         summary = (
             result.get("response", "").strip()
             if isinstance(result, dict) else ""

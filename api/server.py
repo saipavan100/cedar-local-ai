@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
@@ -7,15 +7,22 @@ import os
 import json
 import re
 import sys
+import logging
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.ollama_client import OllamaClient
+from api.runtime import select
+from agents import skill_notes
+from agents.tools import TOOLS
+
+Path(__file__).resolve().parents[1].joinpath("workspace").mkdir(exist_ok=True)
 from agents import approvals
 from agents.agent_loop import run_agent
 from agents.approvals import register_routes as register_approval_routes
 
-app = FastAPI(title="LocalAI Dashboard", version="0.1.0")
+app = FastAPI(title="Cedar", version="0.2.0")
 from api.local_auth import install_auth
 install_auth(app)
 # Dashboard frontend
@@ -35,6 +42,49 @@ async def dashboard_alias():
     return RedirectResponse("/")
 
 ollama_client = OllamaClient()
+
+@app.get("/ready")
+def ready():
+    return {"service": "cedar"}
+
+
+class ModelChoice(BaseModel):
+    model: str
+
+
+@app.get("/settings/models")
+def models():
+    return select(ollama_client)[1]
+
+
+@app.post("/settings/models")
+def set_model(req: ModelChoice):
+    if not req.model.strip():
+        raise HTTPException(400, "Select a model.")
+    return select(ollama_client, req.model, save=True)[1]
+
+
+class SkillNote(BaseModel):
+    name: str
+    content: str
+
+
+@app.get("/settings/skills")
+def skills():
+    return {"skills": sorted(f.stem for f in skill_notes.ROOT.glob("*.md") if not f.is_symlink()),
+            "tools": sorted(TOOLS)}
+
+
+@app.post("/settings/skills")
+def add_skill(req: SkillNote):
+    try:
+        skill_notes.install_text(req.name, req.content)
+    except FileExistsError:
+        raise HTTPException(409, "A skill with that name already exists.")
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    return skills()
+
 
 # -- Health ------------------------------------------------------------
 
@@ -61,10 +111,9 @@ class GenerateResponse(BaseModel):
 @app.post("/generate", response_model=GenerateResponse)
 def generate(req: GenerateRequest):
     try:
-        if req.model:
-            client = OllamaClient(model=req.model)
-        else:
-            client = ollama_client
+        if req.stream:
+            raise HTTPException(400, "This endpoint returns complete responses only.")
+        client, _ = select(ollama_client, req.model)
 
         result = client.generate(req.prompt, stream=req.stream)
         return GenerateResponse(
@@ -72,6 +121,8 @@ def generate(req: GenerateRequest):
             model=client.model,
             done=result.get("done", True)
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -79,7 +130,14 @@ def generate(req: GenerateRequest):
 
 from memory.manager import MemoryManager
 
-memory_manager = MemoryManager(ollama_client=ollama_client)
+memory_manager = MemoryManager()
+
+
+def summarize(cid, client):
+    try:
+        memory_manager.summarize_if_needed(cid, client=client)
+    except Exception:
+        logging.getLogger(__name__).warning("Background summary unavailable", exc_info=True)
 
 
 class ConversationCreateRequest(BaseModel):
@@ -119,28 +177,27 @@ def get_conversation(conversation_id: str):
 
 
 @app.post("/conversations/{conversation_id}/messages")
-def send_conversation_message(conversation_id: str, req: ChatMessageRequest,
+def send_conversation_message(conversation_id: str, req: ChatMessageRequest, background: BackgroundTasks,
                                     authorization: str = Header(default="")):
     # Chat can trigger actions (immediately in Auto mode), so it needs the signed-in session.
     approvals.authorize(authorization)
     try:
         # Build history before saving this message so the current request has one
         # authoritative copy in the agent prompt.
-        context = memory_manager.build_context(conversation_id, max_chars=12000)
+        client, _ = select(ollama_client)
+        context = memory_manager.recall(conversation_id, req.content)
         memory_manager.add_message(conversation_id, "user", req.content)
         mode = approvals.get_mode()
-        run = run_agent(ollama_client, req.content, context, mode=mode)
+        run = run_agent(client, req.content, context, mode=mode)
         answer = run["answer"] or "(The model returned no text.)"
         memory_manager.add_message(conversation_id, "assistant", answer)
-        try:
-            memory_manager.summarize_if_needed(conversation_id)
-        except Exception:
-            # A summarization failure must not discard a successful chat response.
-            pass
-        return {"response": answer, "model": ollama_client.model,
+        background.add_task(summarize, conversation_id, client)
+        return {"response": answer, "model": client.model,
                 "conversation_id": conversation_id, "steps": run["steps"], "mode": mode}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -178,6 +235,26 @@ def decide_memory_proposal(proposal_id: int, req: MemoryDecisionRequest):
 def get_memory_facts():
     return memory_manager.list_facts()
 
+
+
+@app.delete("/memory/facts/{fact_id}")
+def forget_fact(fact_id: int):
+    with memory_manager.connect() as db:
+        if not db.execute("DELETE FROM memory_facts WHERE id=?", (fact_id,)).rowcount:
+            raise HTTPException(404, "Fact unavailable.")
+    return {"removed": True}
+
+
+@app.delete("/settings/skills/{name}")
+def uninstall_skill(name: str):
+    try:
+        path = skill_notes.destination(name)
+        if not path.is_file() or path.is_symlink():
+            raise HTTPException(404, "Skill unavailable.")
+        path.unlink()
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    return skills()
 
 
 @app.post("/conversations/{conversation_id}/memory/suggest")
@@ -231,7 +308,7 @@ Conversation messages:
 """
 
     try:
-        result = ollama_client.generate(prompt)
+        result = select(ollama_client)[0].generate(prompt)
         raw = result.get("response", "")
     except Exception as exc:
         raise HTTPException(

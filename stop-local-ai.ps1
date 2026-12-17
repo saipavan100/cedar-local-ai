@@ -1,15 +1,9 @@
-# Stop Local AI stack
-
-Write-Host "Stopping Local AI stack..."
-
-# FastAPI server
-$fastapi = Get-Process -Name python -ErrorAction SilentlyContinue
-if ($fastapi) {
-    Get-Process -Id $fastapi.Id -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "C:\LocalAI\.venv\Scripts\python.exe" } | Stop-Process -Force
+# Stop only the Cedar server launched by this installation. Ollama may be shared.
+$PidPath = Join-Path $PSScriptRoot "data\server.pid"
+if (Test-Path $PidPath) {
+    $ServerId = [int](Get-Content $PidPath -Raw)
+    $Server = Get-Process -Id $ServerId -ErrorAction SilentlyContinue
+    if ($Server -and $Server.Path -eq (Join-Path $PSScriptRoot ".venv\Scripts\python.exe")) {
+        Stop-Process -Id $ServerId
+    }
 }
-
-# Ollama
-$ollama = Get-Process -Name ollama -ErrorAction SilentlyContinue
-if ($ollama) { Stop-Process -Id $ollama.Id -Force }
-
-Write-Host "Stopped."

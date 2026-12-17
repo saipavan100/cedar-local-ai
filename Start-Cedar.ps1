@@ -1,8 +1,15 @@
 $ErrorActionPreference = "Continue"
-$Root = "C:\LocalAI"
+$Root = $PSScriptRoot
 Set-Location $Root
 $Data = Join-Path $Root "data"
 New-Item -ItemType Directory -Force -Path $Data | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $Root "workspace") | Out-Null
+$KeyPath = Join-Path $Data "api_auth_key.txt"
+if (!(Test-Path $KeyPath)) {
+    $KeyBytes = New-Object byte[] 32
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($KeyBytes)
+    [IO.File]::WriteAllText($KeyPath, [Convert]::ToBase64String($KeyBytes))
+}
 $Log = Join-Path $Data "startup.log"
 
 function Log($Message) {
@@ -42,8 +49,8 @@ if (-not $OllamaReady) {
 # Do not create a second API process if Cedar is already healthy.
 $ApiReady = $false
 try {
-    $Health = Invoke-RestMethod "http://127.0.0.1:8080/health" -TimeoutSec 3
-    if ($Health.status -eq "healthy") { $ApiReady = $true }
+    $Health = Invoke-RestMethod "http://127.0.0.1:8080/ready" -TimeoutSec 3
+    if ($Health.service -eq "cedar") { $ApiReady = $true }
 } catch {}
 
 if (-not $ApiReady) {
@@ -59,18 +66,19 @@ if (-not $ApiReady) {
     }
 
     Log "Starting Cedar API."
-    Start-Process -FilePath $Python `
+    $Server = Start-Process -PassThru -FilePath $Python `
         -ArgumentList "-m uvicorn api.server:app --host 127.0.0.1 --port 8080" `
         -WorkingDirectory $Root `
         -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $Data "server.out.log") `
         -RedirectStandardError (Join-Path $Data "server.err.log")
 
+    if ($Server) { Set-Content (Join-Path $Data "server.pid") $Server.Id }
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 2
         try {
-            $Health = Invoke-RestMethod "http://127.0.0.1:8080/health" -TimeoutSec 3
-            if ($Health.status -eq "healthy") {
+            $Health = Invoke-RestMethod "http://127.0.0.1:8080/ready" -TimeoutSec 3
+            if ($Health.service -eq "cedar") {
                 $ApiReady = $true
                 break
             }

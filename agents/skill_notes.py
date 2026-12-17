@@ -32,10 +32,17 @@ def resolve(text):
 
 
 def install(name, source):
-    target = destination(name)
     if source.suffix.lower() != ".md":
         raise ValueError("Only Markdown notes are supported.")
-    note = read_note(source)
+    install_text(name, read_note(source))
+
+
+def install_text(name, note):
+    target = destination(name)
+    if name in {"con", "prn", "aux", "nul"} or re.fullmatch(r"(com|lpt)[0-9]", name):
+        raise ValueError("Reserved name.")
+    if not note.strip() or len(note.encode("utf-8")) > 8192 or "\0" in note:
+        raise ValueError("Provide a nonempty Markdown note up to 8192 bytes.")
     ROOT.mkdir(parents=True, exist_ok=True)
     with target.open("x", encoding="utf-8") as f:
         f.write(note)

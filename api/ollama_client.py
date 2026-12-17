@@ -1,11 +1,13 @@
 import os
+from urllib.parse import urlsplit
 from typing import Any, Dict, Optional
 
+import httpx
 from ollama import Client
 
 from config import config
 
-DEFAULT_MODEL = config.get("ollama.model", "qwen2.5-coder:3b-instruct-q4_k_m")
+DEFAULT_MODEL = config.get("ollama.model", "qwen3:4b-instruct-2507-q4_K_M")
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", config.get("ollama.host", "http://localhost:11434"))
 
 
@@ -13,15 +15,29 @@ class OllamaClient:
     """Thin wrapper over the local Ollama daemon. Localhost only."""
 
     def __init__(self, host: str = OLLAMA_HOST, model: str = DEFAULT_MODEL):
-        if "localhost" not in host and "127.0.0.1" not in host:
+        address = urlsplit(host)
+        if (address.scheme != "http" or address.hostname not in {"localhost", "127.0.0.1", "::1"}
+                or address.username is not None or address.path not in ("", "/") or address.query or address.fragment):
             raise ValueError(f"Refusing non-local Ollama host: {host}")
         self.host = host
         self.model = model
-        self.native_router = model.startswith(("qwen3:4b-instruct", "qwen2.5:3b"))
-        self._client = Client(host=host)
+        self.native_router = True
+        self.chat_only = False
+        self._client = Client(host=host, timeout=config.get("ollama.timeout", 120), trust_env=False)
+
+    def inventory(self):
+        response = httpx.get(self.host.rstrip("/") + "/api/tags", timeout=4, trust_env=False)
+        response.raise_for_status()
+        return response.json()["models"]
+
+    def inspect_model(self, name):
+        response = httpx.post(self.host.rstrip("/") + "/api/show", json={"model": name},
+                              timeout=10, trust_env=False)
+        response.raise_for_status()
+        return response.json()
 
     def list_models(self) -> Dict[str, Any]:
-        return self._client.list()
+        return {"models": self.inventory()}
 
     def generate(self, prompt: str, stream: bool = False,
                  options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -31,7 +47,8 @@ class OllamaClient:
         }
         if options:
             opts.update(options)
-        return self._client.generate(model=self.model, prompt=prompt, stream=stream, options=opts)
+        result = self._client.generate(model=self.model, prompt=prompt, stream=stream, options=opts)
+        return result if stream else result.model_dump()
 
     def chat(self, messages, tools=None) -> Dict[str, Any]:
         """One chat turn. Returns the assistant message as a plain dict."""
@@ -43,4 +60,6 @@ class OllamaClient:
             model=self.model, messages=messages, tools=tools, options=opts,
             keep_alive="30m",  # avoid a ~16 s reload after Ollama's default 5 min idle
         )
-        return response.message.model_dump()
+        message = response.message.model_dump()
+        message["_native_only"] = self.native_router
+        return message

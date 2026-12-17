@@ -4,6 +4,7 @@ from time import perf_counter
 from unittest.mock import patch
 from agents.agent_loop import run_agent
 from api.ollama_client import OllamaClient
+from api.runtime import select
 
 cases = [
     ("opne brave and search for python docs", "brave", "python docs"),
@@ -14,7 +15,7 @@ cases = [
 ]
 
 for name in sys.argv[1:]:
-    client = OllamaClient(model=name)
+    client, _ = select(OllamaClient(), name)
     score = 0
     for prompt, browser, topic in cases:
         start = perf_counter()

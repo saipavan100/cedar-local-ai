@@ -110,12 +110,17 @@ def calculate(expression):
     expr = expression.replace("%", "/100").replace("x", "*").replace("^", "**")
 
     def ev(node):
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
             return node.value
         if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
-            if isinstance(node.op, ast.Pow) and abs(ev(node.right)) > 100:
+            left, right = ev(node.left), ev(node.right)
+            if isinstance(node.op, ast.Pow) and (abs(right) > 100 or
+                    (isinstance(left, int) and left.bit_length() * right > 4096)):
                 raise ValueError("exponent too large")
-            return _OPS[type(node.op)](ev(node.left), ev(node.right))
+            result = _OPS[type(node.op)](left, right)
+            if isinstance(result, complex) or (isinstance(result, int) and result.bit_length() > 4096):
+                raise ValueError("result outside supported range")
+            return result
         if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
             return _OPS[type(node.op)](ev(node.operand))
         raise ValueError("only numbers and + - * / % ^ ( ) are allowed")
@@ -238,6 +243,6 @@ def call_tool(name: str, args: Any, plan_only: bool = False) -> Dict[str, Any]:
             return {"status": "planned", "label": describe(name, clean),
                     "message": "Plan mode: would " + describe(name, clean) + " (not run)"}
         result = tool.fn(**clean)
-    except (ValueError, PermissionError, FileNotFoundError, KeyError) as exc:
+    except (ValueError, OSError, KeyError, ArithmeticError, RuntimeError, TypeError) as exc:
         return {"error": str(exc)[:300]}
     return result if isinstance(result, dict) else {"result": result}
