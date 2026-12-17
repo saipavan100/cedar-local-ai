@@ -10,9 +10,8 @@ The two chat cases check absence of actions only. Inspect answer quality separat
 For a smaller alternative pull qwen2.5:3b and include it in the command.
 
 Set ollama.model in config.json to the installed tag you prefer, restart Cedar,
-and use Manual mode. Both proposed tags enable native routing. The original coder
-tag keeps the earlier planner. Browser search opens results only. Inspect each
-approval before accepting it. Use ollama ps to check CPU/GPU use.
+and select Auto in the dashboard to run registered actions without individual approval. Both proposed tags enable native routing. The original coder
+tag keeps the earlier planner. Browser search opens results only. Auto can type into windows and write workspace files. Use Plan for dry runs. Use ollama ps to check CPU/GPU use.
 
 ## Local skills
 
@@ -22,5 +21,5 @@ Read a trusted SKILL.md before installation. In the repo run
 
 With native routing, type /skill git-review followed by your question.
 Notes are limited to 8192 bytes. They influence the model and cannot register
-new tools. Keep Auto mode off. Remove the note from skills/local to uninstall.
+new tools. Use only trusted notes in Auto mode. Remove the note from skills/local to uninstall.
 Do not commit private notes. Executable plugins require separate review and integration.

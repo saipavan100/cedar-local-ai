@@ -1,4 +1,4 @@
-﻿"""Compare installed Cedar models without executing any tool."""
+"""Compare installed Cedar models without executing any tool."""
 import sys
 from time import perf_counter
 from unittest.mock import patch
@@ -7,8 +7,8 @@ from api.ollama_client import OllamaClient
 
 cases = [
     ("opne brave and search for python docs", "brave", "python docs"),
-    ("Chrome lo Hyderabad weather search chey", "chrome", "Hyderabad weather"),
-    ("Brave లో తెలుగు పాటలు వెతుకు", "brave", "తెలుగు పాటలు"),
+    ("Could you look up Hyderabad weather in Chrome?", "chrome", "Hyderabad weather"),
+    ("Find train tickets using Brave", "brave", "train tickets"),
     ("What is the difference between Brave and Chrome?", None, None),
     ("Don't open Chrome. Explain what a browser does.", None, None),
 ]

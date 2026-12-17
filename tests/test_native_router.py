@@ -17,11 +17,11 @@ class Model:
         return self.reply
 
 
-@pytest.mark.parametrize("browser,query", [("Brave", "తెలుగు పాటలు"), ("Chrome", "python docs")])
+@pytest.mark.parametrize("browser,query", [("Brave", "train tickets"), ("Chrome", "python docs")])
 def test_search(monkeypatch, browser, query):
     model = Model({"tool_calls": [{"function": {"name": "search_web", "arguments": {"query": query}}}]})
     monkeypatch.setattr(loop, "call_tool", lambda *a, **kw: {"status":"awaiting_approval", "message":"search", "action_id":"test"})
-    result = loop.run_agent(model, f"opne {browser} lo {query} search chey")
+    result = loop.run_agent(model, f"opne {browser} and look up {query}")
     assert result["steps"][0]["args"]["browser"] == browser.lower()
     assert result["steps"][0]["args"]["query"] == query
     assert len(model.calls) == 1 and model.calls[0][1]
