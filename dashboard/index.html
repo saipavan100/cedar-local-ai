@@ -2,8 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cedar | Local assistant</title>
-<link rel="stylesheet" href="/static/styles.css?v=5">
-<script src="/static/script.js?v=5" defer></script>
+<link rel="stylesheet" href="/static/styles.css?v=6">
+<script src="/static/output.js?v=6" defer></script>
+<script src="/static/script.js?v=6" defer></script>
 </head><body>
 <aside id="history">
   <div class="brand"><svg viewBox="0 0 32 32" width="30" aria-hidden="true"><path fill="currentColor" d="M16 1 6 13h6L3 23h11v7h4v-7h11l-9-10h6Z"/></svg>Cedar</div>
@@ -34,7 +35,7 @@
 </div></div>
 <h2 id="conversationTitle" hidden>New conversation</h2>
 <div id="messages" aria-live="polite"></div></section>
-<footer><div class="browser-bar"><button id="webMode" aria-pressed="false" title="Use a separate browser window for this chat">Browser</button><span id="webHint">Use Browser to interact with a page.</span></div><div class="composer"><textarea id="prompt" rows="2" placeholder="Message Cedar" aria-label="Message Cedar"></textarea><button id="send" class="primary">Send</button></div>
+<footer><div class="browser-bar"><button id="webMode" aria-pressed="false" title="Use a separate browser window for this chat">Browser</button><span id="webHint">Use Browser to interact with a page.</span></div><div class="composer"><textarea id="prompt" rows="2" placeholder="Message Cedar" aria-label="Message Cedar"></textarea><button id="send" class="primary">Send</button><button id="stop" hidden>Stop</button></div>
 <small id="modeFooterText">Every action waits for your approval.</small></footer></main>
 <dialog id="deleteChat"><h2>Delete chat?</h2><p id="deleteTitle"></p>
 <p>This removes the conversation, summary and memory suggestions. Approved facts remain in Memory. This cannot be undone.</p>

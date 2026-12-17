@@ -1,4 +1,6 @@
 import os
+import asyncio
+from agents import jobs
 from urllib.parse import urlsplit
 from typing import Any, Dict, Optional
 
@@ -56,6 +58,20 @@ class OllamaClient:
             "temperature": 0,  # tool choice should be deterministic
             "num_ctx": config.get("performance.max_context_tokens", 8192),
         }
+        if jobs.current.get():
+            jobs.check("Waiting for the local model")
+            async def run():
+                async with httpx.AsyncClient(timeout=config.get("ollama.timeout", 120), trust_env=False) as session:
+                    payload = {"model":self.model,"messages":messages,"options":opts,
+                               "stream":False,"keep_alive":"30m"}
+                    if tools:
+                        payload["tools"] = tools
+                    reply = await jobs.interruptible(session.post(self.host.rstrip("/")+"/api/chat", json=payload))
+                    reply.raise_for_status()
+                    message = reply.json()["message"]
+                    message["_native_only"] = self.native_router
+                    return message
+            return asyncio.run(run())
         response = self._client.chat(
             model=self.model, messages=messages, tools=tools, options=opts,
             keep_alive="30m",  # avoid a ~16 s reload after Ollama's default 5 min idle

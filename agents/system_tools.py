@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from agents import approvals
+from agents import approvals, jobs
 
 
 def local_drives():
@@ -32,6 +32,22 @@ def system_info():
             "commands": {key: shutil.which(key) for key in ("docker", "git", "winget", "python")}}
 
 
+def filename_request(text):
+    """Recognize short filename follow-ups without spending a model turn."""
+    import re
+    clean = re.sub(r"^(?:(?:can|could|would) (?:u|you) |please )+", "", text.strip(),flags=re.I)
+    match = re.fullmatch(
+        r"(?:(?:look|search)(?: for)?|find|locate|for|search my laptop for)\s+"
+        r"(?:(?:a|the|my)\s+)?(?:files?\s+(?:named? |called )?[\"']?([\w.-]+)[\"']?"
+        r"|[\"']?([\w.-]+)[\"']?\s+files?)"
+        r"(?:\s+(?:in|on|across)\s+(?:my |the )?(?:laptop|pc|computer|system|all drives))?[?!.]*",
+        clean, re.I)
+    if not match:
+        return None
+    term = (match[1] or match[2]).rstrip(".")
+    return term if term.casefold() not in {"", "a", "the", "my", "all", "for", "named", "name"} else None
+
+
 def find_files(name, drive=""):
     """Search filenames only. Do not follow Windows junctions or links."""
     term = name.strip().casefold()
@@ -45,16 +61,22 @@ def find_files(name, drive=""):
     matches, scanned, skipped = [], 0, 0
     from collections import deque
     pending = deque(roots)
+    deferred = deque()
+    home = Path.home()
+    jobs.check(f'Searching for "{name}"')
     deadline = time.monotonic() + 45
     reason = ""
-    while pending and not reason:
-        directory = pending.popleft()
+    while (pending or deferred) and not reason:
+        directory = pending.popleft() if pending else deferred.popleft()
+        jobs.check(f'Searching {Path(directory).anchor}   {scanned:,} files checked   {len(matches)} matches')
         try:
             if time.monotonic() >= deadline:
                 reason = "45 second time limit"
                 break
             with os.scandir(directory) as entries:
                 for entry in entries:
+                    if scanned % 128 == 0:
+                        jobs.check()
                     if time.monotonic() >= deadline:
                         reason = "45 second time limit"
                         break
@@ -64,11 +86,20 @@ def find_files(name, drive=""):
                             skipped += 1
                             continue
                         if entry.is_dir(follow_symlinks=False):
-                            pending.append(entry.path)
+                            folder = entry.name.casefold()
+                            if folder in {"windows","program files","program files (x86)","programdata",
+                                          "appdata","node_modules","$recycle.bin",".git",".venv","__pycache__"}:
+                                deferred.append(entry.path)
+                            elif folder in {"users",home.name.casefold(),"downloads","documents","desktop","onedrive"}:
+                                pending.appendleft(entry.path)
+                            else:
+                                pending.append(entry.path)
                         elif entry.is_file(follow_symlinks=False):
                             scanned += 1
                             if term in entry.name.casefold():
                                 matches.append(entry.path)
+                                if jobs.current.get():
+                                    jobs.current.get().paths = tuple(matches)
                                 if len(matches) >= 50:
                                     reason = "50 match limit"
                                     break
@@ -76,6 +107,8 @@ def find_files(name, drive=""):
                         skipped += 1
         except OSError:
             skipped += 1
+    matches.sort(key=lambda path: (Path(path).stem.casefold()!=term,
+                                   not Path(path).name.casefold().startswith(term), len(path)))
     summary = (f'Found {len(matches)} filename matches for "{name}" among {scanned:,} files. '
                f'Target drives: {", ".join(map(str,roots))}. Skipped {skipped} links or inaccessible entries.')
     if reason:

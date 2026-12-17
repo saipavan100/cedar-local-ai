@@ -2,6 +2,8 @@
 import json
 import re
 import threading
+from contextvars import copy_context
+from agents import jobs
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote_plus, urlsplit
 
@@ -53,7 +55,9 @@ def _execute(cid, state, version, tasks):
         state["version"] += 1
     records = []
     for task in tasks:
+        jobs.check("Browser: " + task["op"])
         result = state["agent"].execute(task)
+        jobs.check()
         if "url" in result:
             state["url"] = result["url"]
         records.append(result)
@@ -242,7 +246,12 @@ def run_browser(cid, client, text, mode):
 
         def perform():
             try:
-                records = _worker.submit(_execute,cid,state,version,tasks).result()
+                jobs.check("Waiting for browser")
+                future = _worker.submit(copy_context().run,_execute,cid,state,version,tasks)
+                while not future.done():
+                    jobs.check()
+                    threading.Event().wait(.15)
+                records = future.result()
                 return {"message":report(client,records,summary,text),
                         "pages":[{"title":r["title"],"url":r["url"]} for r in records if "url" in r]}
             except Exception as error:

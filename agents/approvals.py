@@ -6,6 +6,7 @@ agent loop itself when the mode is "auto").
 """
 
 import json
+from agents import jobs
 import secrets
 import threading
 import time
@@ -59,6 +60,7 @@ def set_mode(mode):
 
 def queue(kind, label, run):
     """Hold an action until approved. `run` is called with no arguments on approval."""
+    jobs.check()
     with LOCK:
         now = time.monotonic()
         for key in [k for k, v in PENDING.items() if v["expires"] <= now]:
@@ -67,6 +69,8 @@ def queue(kind, label, run):
             raise ValueError(f"There are already {MAX_PENDING} pending actions. Review them first.")
         action_id = uuid.uuid4().hex
         PENDING[action_id] = {"kind": kind, "label": label, "run": run, "expires": now + TTL_SECONDS}
+    if jobs.current.get():
+        jobs.current.get().pending.append(action_id)
     audit("prepare", label, "awaiting_user_approval")
     return {"status": "awaiting_approval", "action_id": action_id, "kind": kind, "label": label,
             "message": "Waiting for your approval: " + label}
@@ -93,6 +97,7 @@ def decide(action_id, approved):
     if not approved:
         audit("reject", label, "rejected_by_user")
         return {"status": "rejected", "label": label}
+    jobs.check()
     audit("approve", label, "approved")
     try:
         result = item["run"]()

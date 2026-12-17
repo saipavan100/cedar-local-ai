@@ -14,7 +14,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.ollama_client import OllamaClient
 from api.runtime import select
-from agents import skill_notes, browser_tasks
+from agents import skill_notes, browser_tasks, jobs, system_tools
+from uuid import UUID, uuid4
+import httpx
 from agents.tools import TOOLS
 
 Path(__file__).resolve().parents[1].joinpath("workspace").mkdir(exist_ok=True)
@@ -22,7 +24,7 @@ from agents import approvals
 from agents.agent_loop import run_agent
 from agents.approvals import register_routes as register_approval_routes
 
-app = FastAPI(title="Cedar", version="0.4.0")
+app = FastAPI(title="Cedar", version="0.5.0")
 from api.local_auth import install_auth
 install_auth(app)
 # Dashboard frontend
@@ -147,6 +149,7 @@ class ConversationCreateRequest(BaseModel):
 class ChatMessageRequest(BaseModel):
     content: str
     browser: bool = False
+    request_id: Optional[UUID] = None
 
 
 class MemoryProposalRequest(BaseModel):
@@ -187,15 +190,46 @@ def get_conversation(conversation_id: str):
     return result
 
 
+@app.get("/conversations/{conversation_id}/requests/{request_id}")
+async def progress(conversation_id: str, request_id: UUID):
+    with jobs.lock:
+        job = jobs.running.get((conversation_id, request_id))
+        return {"progress":job.progress if job else None,"paths":job.paths if job else ()}
+
+
+@app.post("/conversations/{conversation_id}/requests/{request_id}/stop")
+async def stop(conversation_id: str, request_id: UUID):
+    key = (conversation_id, request_id)
+    with jobs.lock:
+        job = jobs.running.get(key)
+    jobs.cancel(key)
+    return {"requested":True, "paths":job.paths if job else ()}
+
+
 @app.post("/conversations/{conversation_id}/messages")
 def send_conversation_message(conversation_id: str, req: ChatMessageRequest, background: BackgroundTasks,
-                                    authorization: str = Header(default="")):
-    # Chat can trigger actions (immediately in Auto mode), so it needs the signed-in session.
+                              authorization: str = Header(default="")):
     approvals.authorize(authorization)
+    key = (conversation_id, req.request_id or uuid4())
     try:
-        # Build history before saving this message so the current request has one
-        # authoritative copy in the agent prompt.
+        token = jobs.start(key)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc))
+    try:
+        jobs.check()
+        term = None if req.browser else system_tools.filename_request(req.content)
+        if term:
+            memory_manager.add_message(conversation_id, "user", req.content)
+            result = system_tools.find_files(term)
+            jobs.check()
+            answer = "\n".join([result["summary"], *result["paths"]])
+            memory_manager.add_message(conversation_id, "assistant", answer)
+            return {"response":answer,"model":"Windows file search","conversation_id":conversation_id,
+                    "steps":[{"tool":"find_files","args":{"name":term},"result":result}],
+                    "mode":approvals.get_mode()}
+        jobs.check("Checking local model")
         client, _ = select(ollama_client)
+        jobs.check("Reading chat history")
         context = memory_manager.recall(conversation_id, req.content)
         memory_manager.add_message(conversation_id, "user", req.content)
         mode = approvals.get_mode()
@@ -210,17 +244,27 @@ def send_conversation_message(conversation_id: str, req: ChatMessageRequest, bac
                                 conversation_id, "assistant", answer)
         else:
             run = run_agent(client, req.content, context, mode=mode)
+        jobs.check()
         answer = run["answer"] or "(The model returned no text.)"
         memory_manager.add_message(conversation_id, "assistant", answer)
         background.add_task(summarize, conversation_id, client)
         return {"response": answer, "model": client.model,
                 "conversation_id": conversation_id, "steps": run["steps"], "mode": mode}
+    except jobs.Stopped:
+        with approvals.LOCK:
+            for action in jobs.current.get().pending:
+                approvals.PENDING.pop(action, None)
+        return {"stopped":True, "response":"Stopped.", "steps":[]}
+    except httpx.TimeoutException:
+        raise HTTPException(504, "Ollama took too long. Try again or use a shorter request.")
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        jobs.finish(key, token)
 
 
 @app.post("/memory/proposals")

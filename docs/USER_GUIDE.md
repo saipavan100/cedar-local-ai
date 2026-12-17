@@ -46,6 +46,12 @@ Choose a model showing Chat and tools. Use Manual while learning what your model
 
 Search opens results. A browser launch does not prove the page loaded. A Manual approval executes the queued action. Send a follow-up to continue if necessary. The model receives at most four tool rounds and three calls per round. It may still misunderstand a request.
 
+## Stop a request and review results
+
+While Cedar is answering, select **Stop** or press **Escape**. The timer shows elapsed seconds and the current stage. The server stops checking files and cancels outstanding model requests. A browser or Windows action that already started can still finish. Stop does not undo changes. Reject pending approvals separately.
+
+For a filename, try "for pavan file" or "search for pavan file in my laptop" with Browser off. These requests go straight to Windows. Personal folders are searched ahead of Windows and application directories. The result shows how many files were checked, which drives were targeted and any limits. Expand a filename to see the full path or choose Copy path. Filter narrows the returned matches only. Show more reveals the next ten.
+
 ## Browser automation
 
 Choose Browser above the composer. For example, send these requests one at a time in the same chat.

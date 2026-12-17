@@ -117,3 +117,23 @@ body[data-mode=auto] #modeSelect,#notice{background:#47351e;color:#ffdfad}
 #webMode{border-radius:20px;font-size:13px;padding:6px 14px}
 #webMode[aria-pressed=true]{background:#21735d;color:white;border-color:#21735d}
 .approval-result{max-height:320px;overflow:auto}
+#stop{background:#992f3a;color:white;border:0;font-weight:600;min-width:74px}
+#stop:hover{background:#84262f}
+.answer-line:empty{height:.8em}
+h4.answer-line{margin:1em 0 .35em;font-size:1.1em}
+.answer-code{background:var(--wash);overflow:auto;border:1px solid var(--line);border-radius:12px;padding:15px;font:14px/1.55 Consolas,monospace}
+.answer-line code{background:var(--wash);padding:2px 5px;border-radius:4px}
+.file-results{white-space:normal;border:1px solid var(--line);border-radius:16px;background:var(--surface);padding:16px}
+.result-title{font-size:19px}
+.result-meta,.folder-name{font-size:13px;line-height:1.5;color:var(--muted)}
+.file-filter{width:100%;margin:12px 0 6px}
+.file-row{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+.file-label{flex:1;min-width:0}
+.file-details{border:0;padding:0;margin:0}
+.file-name,.folder-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-name{font-size:15px;margin:0;line-height:1.6}
+.file-details[open]+.folder-name{display:none}
+.full-path{font:13px/1.6 Consolas,monospace;overflow-wrap:anywhere;margin:6px 0;user-select:all}
+.copy-action,.more-files{padding:6px 10px;font-size:12px;color:var(--accent)}
+.file-results .row{margin-top:12px}
+.message-content.working{font-size:14px;color:var(--muted)}

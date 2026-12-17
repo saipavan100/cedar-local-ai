@@ -10,7 +10,7 @@ from difflib import SequenceMatcher
 from typing import Any, Dict, List, Tuple
 from urllib.parse import urlsplit
 
-from agents import approvals
+from agents import approvals, jobs
 from agents import desktop_automation as desktop
 from agents.tools import BROWSERS, SCHEMAS, SEARCH_SITES, TOOLS, call_tool
 
@@ -559,7 +559,9 @@ brave and query Hyderabad weather. Only the last user message requests actions."
         })
         waiting = []
         for name, args in calls:
+            jobs.check("Running " + name.replace("_", " "))
             result = call_tool(name, args, plan_only=(mode == "plan"))
+            jobs.check()
             if mode == "auto" and result.get("status") == "awaiting_approval" and result.get("kind") != "system":
                 try:
                     result = approvals.decide(result["action_id"], True)

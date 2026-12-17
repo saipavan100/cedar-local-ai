@@ -64,7 +64,8 @@ function addMessage(role, content) {
 
     const body = document.createElement("div");
     body.className = "message-content";
-    body.textContent = content;
+    if (role === "assistant") renderAnswer(body,content);
+    else body.textContent = content;
     wrapper.appendChild(body);
     messages.appendChild(wrapper);
 
@@ -174,9 +175,42 @@ async function openConversation(id) {
     }
 }
 
+const stopButton = byId("stop");
+let activeJob;
+async function stopCurrent() {
+    const job = activeJob;
+    if (!job || job.stopping) return;
+    job.stopping = true;
+    stopButton.disabled = true;
+    job.element.textContent = "Stopping...";
+    if (!job.url) return;
+    try {
+        const stopped = await apiRequest(job.url + "/stop", {method:"POST"});
+        if (stopped.paths?.length) job.paths = stopped.paths;
+        job.controller.abort();
+    } catch (error) {
+        if (activeJob !== job) return;
+        job.stopping = false;
+        stopButton.disabled = false;
+        job.element.textContent = "Could not confirm Stop. Retry.";
+    }
+}
+stopButton.onclick = stopCurrent;
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && busy && !document.querySelector("dialog[open]")) stopCurrent();
+});
+
+function showStopped(job) {
+    if (job.paths?.length) {
+        renderFiles(job.element, "Stopped early. Partial results from this search.",job.paths);
+    } else {
+        job.element.textContent = "Stop requested. Actions already started may finish.";
+    }
+}
+
 async function sendMessage(text) {
     if (busy || !text.trim()) return;
-    if (!ready) { byId("notice").hidden = false; return; }
+    if (!ready && (webMode || !/\bfiles?\b/i.test(text))) { byId("notice").hidden = false; return; }
 
     busy = true;
     promptBox.value = "";
@@ -188,21 +222,57 @@ async function sendMessage(text) {
     addMessage("user", text);
     const responseElement = addMessage("assistant", "Thinking...");
     const roleLabel = responseElement.previousElementSibling;
+    const job = {id:Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join(""), element:responseElement, controller:new AbortController(),
+                 started:Date.now(), stopping:false, status:"Starting"};
+    activeJob = job;
+    responseElement.classList.add("working");
+    sendButton.hidden = true;
+    stopButton.hidden = false;
+    stopButton.disabled = false;
+    const timer = setInterval(async () => {
+        if (job.stopping || activeJob !== job) return;
+        const elapsed = Math.floor((Date.now()-job.started)/1000);
+        const timerLabel = job.status + "  (" + elapsed + "s)";
+        const current = responseElement.querySelector(".result-meta");
+        if (current) current.textContent = timerLabel;
+        else responseElement.textContent = timerLabel;
+        if (!job.url || job.polling) return;
+        job.polling = true;
+        try {
+            const state = await apiRequest(job.url);
+            if (activeJob !== job || job.stopping) return;
+            if (state.progress) job.status = state.progress;
+            if (state.paths?.length && state.paths.length !== job.paths?.length) {
+                job.paths = state.paths;
+                renderFiles(responseElement,job.status,job.paths);
+                responseElement.parentElement.scrollIntoView({block:"start"});
+            }
+        } catch { /* Keep the elapsed time if a progress poll fails. */ }
+        finally { job.polling=false; }
+    },1000);
 
     try {
         if (!activeConversationId) {
             await createConversation();
         }
 
+        if (job.stopping) { responseElement.textContent = "Stopped."; return; }
+        job.url = "/conversations/" + encodeURIComponent(activeConversationId) + "/requests/" + job.id;
         const data = await apiRequest(
             `/conversations/${encodeURIComponent(activeConversationId)}/messages`,
             {
                 method: "POST",
-                body: JSON.stringify({ content: text, browser: webMode })
+                signal:job.controller.signal,
+                body: JSON.stringify({ content: text, browser: webMode, request_id:job.id })
             }
         );
 
-        responseElement.textContent = data.response || "(Empty response)";
+        clearInterval(timer);
+        stopButton.hidden = true;
+        activeJob = null;
+        if (data.stopped) { showStopped(job); return; }
+        renderAnswer(responseElement,data.response || "(Empty response)");
+        responseElement.parentElement.scrollIntoView({block:"start"});
         if (roleLabel) roleLabel.textContent = "Cedar  /  " + data.model;
         if (data.steps?.some(step => step.tool === "browser")) setWebMode(true);
         if (window.cedarRenderSteps) window.cedarRenderSteps(responseElement.parentElement, data.steps);
@@ -213,10 +283,19 @@ async function sendMessage(text) {
 
         await refreshConversationList();
     } catch (error) {
-        if (roleLabel) roleLabel.textContent = "CONNECTION ERROR";
+        if (error.name === "AbortError") {
+            showStopped(job);
+            return;
+        }
+        if (roleLabel) roleLabel.textContent = "REQUEST ERROR";
         responseElement.textContent = error.message;
         if (!promptBox.value) promptBox.value = text;
     } finally {
+        clearInterval(timer);
+        responseElement.classList.remove("working");
+        activeJob = null;
+        stopButton.hidden = true;
+        sendButton.hidden = false;
         busy = false;
         updateMemoryControls();
         refreshMemoryPanel();
@@ -572,6 +651,7 @@ updateMemoryControls();
     // Called by sendMessage(): show what Cedar did, and approval buttons inline.
     window.cedarRenderSteps = function (bubble, steps) {
         if (!steps || !steps.length) return;
+        if (steps.length===1 && steps[0].tool==="find_files" && !steps[0].result.error) return;
         const box = el("div", "step-list");
         for (const step of steps) {
             const r = step.result || {};

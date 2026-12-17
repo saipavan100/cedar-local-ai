@@ -136,3 +136,57 @@ def test_browser_approval_saved_in_chat(api, monkeypatch,tmp_path):
         assert api.get("/conversations/"+cid).json()["messages"][-1]["content"]=="Read a test page"
     finally:
         web.close(cid)
+
+
+def test_short_filename_query_without_model(api,monkeypatch):
+    from unittest.mock import Mock
+    monkeypatch.setattr(server,"select",Mock(side_effect=AssertionError))
+    monkeypatch.setattr(server.system_tools,"find_files",lambda term: {"summary":"Files","paths":[term]})
+    cid=api.post("/conversations",json={}).json()["id"]
+    for prompt in ("for pavan file","search for pavan file in my laptop","find a file named pavan"):
+        reply=api.post(f"/conversations/{cid}/messages",json={"content":prompt})
+        assert reply.json()["response"]=="Files\npavan"
+    server.select.assert_not_called()
+
+
+def test_stop_running_request(api,monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from uuid import uuid4
+    import time
+    started=Event()
+    def slow(term):
+        server.jobs.check("Working")
+        server.jobs.current.get().paths = ("pavan.txt",)
+        started.set()
+        for _ in range(200):
+            server.jobs.check()
+            time.sleep(.01)
+        raise AssertionError("Did not cancel")
+    monkeypatch.setattr(server.system_tools,"find_files",slow)
+    cid=api.post("/conversations",json={}).json()["id"]
+    rid=str(uuid4())
+    url=f"/conversations/{cid}/requests/{rid}"
+    with ThreadPoolExecutor(1) as pool:
+        future=pool.submit(api.post,f"/conversations/{cid}/messages",
+                           json={"content":"for pavan file","request_id":rid})
+        assert started.wait(3)
+        assert api.get(url).json()["progress"]=="Working"
+        assert api.get(url).json()["paths"] == ["pavan.txt"]
+        assert api.post(url+"/stop").json()["paths"] == ["pavan.txt"]
+        assert future.result(timeout=3).json()["stopped"]
+        assert not api.get(url).json()["progress"]
+
+
+def test_interruptible_network_wait():
+    import asyncio
+    from agents import jobs
+    async def example():
+        token=jobs.start("test")
+        try:
+            asyncio.get_running_loop().call_later(.05,jobs.cancel,"test")
+            with pytest.raises(jobs.Stopped):
+                await asyncio.wait_for(jobs.interruptible(asyncio.sleep(20)),1)
+        finally:
+            jobs.finish("test",token)
+    asyncio.run(example())
