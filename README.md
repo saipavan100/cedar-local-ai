@@ -14,6 +14,8 @@ The launcher generates a private key under data and opens a one-time sign-in lin
 
     .\Start-Cedar.ps1
 
+If Cedar asks for a key or opens in a different browser, see [Sign in and troubleshoot access](docs/USER_GUIDE.md#sign-in).
+
 Select the model from the top bar. Refresh models after installing a new one. The saved selection overrides the default model in config.json. If that model disappears Cedar tries the configured default and other installed chat models. Local models that lack reported tool support run in chat-only mode. Chat quality, speed, context limits and tool accuracy depend on your model. Model downloads are managed in Ollama.
 
 ## Controls
