@@ -57,3 +57,13 @@ def test_login(monkeypatch, path):
 @pytest.mark.parametrize("url", ["https://ample.com", "https://[invalid", "https://user@example.com"])
 def test_url(url):
     assert loop._guard_invented_url("open_website", {"url":url}, "open example.com")[0] == "search_web"
+
+
+def test_auto_browser_search_once(monkeypatch):
+    model = Model({"tool_calls": [{"function": {"name": "search_web", "arguments": {"query": "train tickets"}}}]})
+    decisions = []
+    monkeypatch.setattr(loop, "call_tool", lambda *a, **kw: {"status":"awaiting_approval", "action_id":"one"})
+    monkeypatch.setattr(loop.approvals, "decide", lambda key, ok: decisions.append((key, ok)) or {"status":"done"})
+    result = loop.run_agent(model, "Look up train tickets using Brave", mode="auto")
+    assert decisions == [("one", True)]
+    assert result["steps"][0]["args"]["browser"] == "brave"
