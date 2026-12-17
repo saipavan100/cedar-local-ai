@@ -3,6 +3,8 @@
 Cedar is your private AI that runs on this laptop. You type what you want in plain
 words; Cedar's local model (Qwen 2.5 Coder 3B, via Ollama) decides whether to answer
 or to use a tool, such as opening an app, searching the web or typing into a window.
+For action requests, its planner analyzes the message and selects from Cedar's available tools;
+it can plan multiple actions in one request, but cannot perform actions the tools do not support.
 Nothing is sent to the internet except the websites you ask it to open.
 
 ---
@@ -55,6 +57,9 @@ There are no special commands. Type normally, for example:
 | You type | Cedar does |
 |---|---|
 | open outlook | Opens the Outlook app |
+| open calculator and youtube | Queues two approvals: Calculator and YouTube in Chrome |
+| open calculator and play telugu songs on youtube | Queues Calculator and a YouTube search; choose a song from the results |
+| open calculator, then open chrome to youtube and play telugu songs | Queues Calculator and a YouTube search in Chrome; choose a song from the results |
 | play some lofi music in brave | Searches YouTube in Brave |
 | take me to github.com | Opens that website |
 | what windows are open? | Lists open windows |
@@ -66,8 +71,8 @@ There are no special commands. Type normally, for example:
 
 Tips for the local model:
 
-- One clear request per message works best ("open notepad", then "type hello into notepad").
-- Name the app or browser if it matters ("in brave", "in edge").
+- Compound requests are supported; name each action, site and topic clearly. In Plan mode, check the proposed steps before switching to Manual mode to approve them.
+- Chrome, Edge and Brave are supported; name one when it matters ("search for ... in Brave"). If you do not specify a browser, web actions default to Chrome.
 - Long explanations can take 30–60 seconds on this CPU; actions take about 5–10 seconds.
 - Cedar uses the latest message to decide whether a tool is needed; old plans are context, not new instructions.
 - In Manual mode, an action still needs approval before it runs. Reject an approval you did not ask for.
@@ -90,7 +95,8 @@ login/banking/checkout web pages, local network addresses.
 ## 5. Approvals
 
 In Manual mode an action appears twice: as a card under Cedar's reply in the chat, and in the
-**Approvals** panel on the right. Click **Approve** to run it or **Reject** to cancel.
+**Approvals** panel on the right. Both cards refer to the same action; deciding in either place
+updates the other. Click **Approve** to run it or **Reject** to cancel.
 Requests expire after 5 minutes and can only be decided once.
 
 ## 6. Memory (left sidebar)

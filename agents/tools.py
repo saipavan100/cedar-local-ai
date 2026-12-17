@@ -52,6 +52,12 @@ SEARCH_SITES = {
     "github": "https://github.com/search?q=",
     "wikipedia": "https://en.wikipedia.org/w/index.php?search=",
 }
+SITE_HOME_PAGES = {
+    "google": "https://www.google.com",
+    "youtube": "https://www.youtube.com",
+    "github": "https://github.com",
+    "wikipedia": "https://www.wikipedia.org",
+}
 BROWSERS = ("chrome", "edge", "brave")
 
 
@@ -164,8 +170,9 @@ TOOLS = {t.name: t for t in [
          {"query": ("string", "What to search for"),
           "site": ("string", "google, youtube, github or wikipedia"),
           "browser": ("string", "chrome, edge or brave")}, ("query",)),
-    Tool("open_website", "Open a website address that appears in the user's message, "
-         "e.g. github.com. For music, videos or topics use search_web instead.",
+    Tool("open_website", "Open a website address named in the user's message, or a well-known "
+         "site requested by name (e.g. YouTube -> https://www.youtube.com). "
+         "For searches, music or video topics use search_web instead.",
          open_website, "act",
          {"url": ("string", "Website address"), "browser": ("string", "chrome, edge or brave")},
          ("url",)),

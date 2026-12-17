@@ -23,6 +23,7 @@ function addMessage(role, content) {
     }
 
     const body = document.createElement("div");
+    body.className = "message-content";
     body.textContent = content;
     wrapper.appendChild(body);
     messages.appendChild(wrapper);
@@ -388,31 +389,77 @@ refreshMemoryPanel();
         document.body.dataset.mode = mode;
     }
 
+    function setApprovalState(id, state, message) {
+        const cards = document.querySelectorAll(".approval-card");
+        for (const card of cards) {
+            if (card.dataset.approvalId !== String(id)) continue;
+            card.dataset.approvalState = state;
+            card.querySelector(".approval-result").textContent = message;
+
+            if (state !== "pending" && state !== "deciding") {
+                const bubble = card.closest(".message");
+                const response = bubble && bubble.querySelector(".message-content");
+                if (response) {
+                    const waiting = `Waiting for your approval: ${card.dataset.approvalLabel}`;
+                    const status = state === "done" ? "Approved and completed"
+                        : state === "rejected" ? "Approval rejected"
+                        : "No longer pending";
+                    response.textContent = response.textContent.replace(
+                        waiting, `${status}: ${card.dataset.approvalLabel}`
+                    );
+                }
+            }
+
+            const actions = card.querySelector(".approval-actions");
+            if (!actions) continue;
+            if (state === "pending" || state === "deciding") {
+                actions.querySelectorAll("button").forEach(button => {
+                    button.disabled = state === "deciding";
+                });
+            } else {
+                actions.remove();
+            }
+        }
+    }
+
     // One card used both in the chat and in the side panel.
     function approvalCard(id, label, onDecided) {
         const card = el("div", "memory-item approval-card");
+        card.dataset.approvalId = String(id);
+        card.dataset.approvalLabel = label;
+        card.dataset.approvalState = "pending";
         card.appendChild(el("div", "memory-content", label));
-        const result = el("div", "memory-category", "Waiting for your approval");
+        const result = el("div", "memory-category approval-result", "Waiting for your approval");
         card.appendChild(result);
 
-        const actions = el("div", "memory-actions");
+        const actions = el("div", "memory-actions approval-actions");
         const approve = el("button", "memory-action approve", "Approve");
         const reject = el("button", "memory-action reject", "Reject");
         actions.append(approve, reject);
         card.appendChild(actions);
 
         async function decide(decision) {
-            approve.disabled = reject.disabled = true;
+            if (card.dataset.approvalState !== "pending") return;
+            setApprovalState(id, "deciding", decision === "approve" ? "Approving..." : "Rejecting...");
             try {
                 const data = await call(`/approvals/${encodeURIComponent(id)}/${decision}`,
                                         {method: "POST", body: "{}"});
-                result.textContent = data.status === "rejected" ? "Rejected" : "Done";
-                actions.remove();
+                setApprovalState(id, data.status === "rejected" ? "rejected" : "done",
+                                 data.status === "rejected" ? "Rejected" : "Done");
             } catch (error) {
-                result.textContent = error.message;
-                approve.disabled = reject.disabled = false;
+                try {
+                    const current = await call("/approvals");
+                    const stillPending = current.items.some(item => String(item.id) === String(id));
+                    if (stillPending) {
+                        setApprovalState(id, "pending", "Decision failed: " + error.message);
+                    } else {
+                        setApprovalState(id, "closed", "No longer pending (expired or already decided).");
+                    }
+                } catch (_syncError) {
+                    setApprovalState(id, "pending", "Decision failed: " + error.message);
+                }
             }
-            refresh();
+            await refresh();
             if (onDecided) onDecided();
         }
 
@@ -429,6 +476,14 @@ refreshMemoryPanel();
         }
         try {
             const data = await call("/approvals");
+            const pendingIds = new Set(data.items.map(item => String(item.id)));
+            document.querySelectorAll(".approval-card").forEach(card => {
+                if (card.dataset.approvalState === "pending" &&
+                    !pendingIds.has(card.dataset.approvalId)) {
+                    setApprovalState(card.dataset.approvalId, "closed",
+                                     "No longer pending (expired or already decided).");
+                }
+            });
             list.replaceChildren(...data.items.map(item => approvalCard(item.id, item.label)));
             status.textContent = data.items.length
                 ? `${data.items.length} action(s) waiting.`
