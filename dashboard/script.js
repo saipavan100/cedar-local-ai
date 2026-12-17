@@ -1,5 +1,35 @@
 const byId = id => document.getElementById(id);
 let ready = false;
+const theme = byId("theme");
+function applyTheme(dark) {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    theme.textContent = dark ? "Light mode" : "Dark mode";
+}
+applyTheme(localStorage.getItem("cedarTheme") !== "light");
+theme.onclick = () => {
+    applyTheme(document.documentElement.dataset.theme !== "dark");
+    localStorage.setItem("cedarTheme", document.documentElement.dataset.theme);
+};
+let removing;
+const filter = byId("filter");
+function filterChats() {
+    for (const row of conversationList.children)
+        row.hidden = !row.firstChild.textContent.toLowerCase().includes(filter.value.trim().toLowerCase());
+}
+filter.oninput = filterChats;
+byId("cancelDelete").onclick = () => byId("deleteChat").close();
+byId("confirmDelete").onclick = async () => {
+    if (busy || !removing) return;
+    byId("confirmDelete").disabled = true;
+    try {
+        await apiRequest("/conversations/" + encodeURIComponent(removing.id), {method:"DELETE"});
+        if (activeConversationId === removing.id) newChatButton.click();
+        await refreshConversationList();
+        await refreshMemoryPanel();
+        byId("deleteChat").close();
+    } catch (e) { byId("deleteTitle").textContent = e.message; }
+    finally { byId("confirmDelete").disabled = false; }
+};
 const promptBox = document.getElementById("prompt");
 const sendButton = document.getElementById("send");
 const messages = document.getElementById("messages");
@@ -75,8 +105,23 @@ async function refreshConversationList() {
         );
 
         button.addEventListener("click", () => openConversation(item.id));
-        conversationList.appendChild(button);
+        const row = document.createElement("div");
+        row.className = "chat-row";
+        const remove = document.createElement("button");
+        remove.className = "delete";
+        remove.title = "Delete chat";
+        remove.setAttribute("aria-label", "Delete " + item.title);
+        remove.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
+        remove.onclick = () => {
+            if (busy) return;
+            removing = item;
+            byId("deleteTitle").textContent = item.title;
+            byId("deleteChat").showModal();
+        };
+        row.append(button,remove);
+        conversationList.appendChild(row);
     }
+    filterChats();
 }
 
 async function createConversation() {
@@ -375,7 +420,7 @@ updateMemoryControls();
 
     const MODE_TEXT = {
         manual: ["Manual mode", "Every action waits for your approval."],
-        auto: ["Auto mode", "Actions run immediately, without asking."],
+        auto: ["Auto mode", "Desktop actions run automatically. Installations and PATH changes need approval."],
         plan: ["Plan mode", "Cedar reads and plans; nothing is changed."]
     };
 
@@ -460,7 +505,7 @@ updateMemoryControls();
                 const data = await call(`/approvals/${encodeURIComponent(id)}/${decision}`,
                                         {method: "POST", body: "{}"});
                 setApprovalState(id, data.status === "rejected" ? "rejected" : "done",
-                                 data.status === "rejected" ? "Rejected" : "Done");
+                                 data.status === "rejected" ? "Rejected" : (data.message || "Done"));
             } catch (error) {
                 try {
                     const current = await call("/approvals");
@@ -468,7 +513,7 @@ updateMemoryControls();
                     if (stillPending) {
                         setApprovalState(id, "pending", "Decision failed: " + error.message);
                     } else {
-                        setApprovalState(id, "closed", "No longer pending (expired or already decided).");
+                        setApprovalState(id, "closed", "Action could not be confirmed. " + error.message);
                     }
                 } catch (_syncError) {
                     setApprovalState(id, "pending", "Decision failed: " + error.message);
@@ -499,7 +544,9 @@ updateMemoryControls();
                                      "No longer pending (expired or already decided).");
                 }
             });
-            list.replaceChildren(...data.items.map(item => approvalCard(item.id, item.label)));
+            if (!list.querySelector('[data-approval-state="deciding"]')) {
+                list.replaceChildren(...data.items.map(item => approvalCard(item.id, item.label)));
+            }
             byId("settings").textContent = data.items.length ? "Settings (" + data.items.length + ")" : "Settings";
             status.textContent = data.items.length
                 ? `${data.items.length} action(s) waiting.`
@@ -518,11 +565,11 @@ updateMemoryControls();
             if (r.status === "awaiting_approval") {
                 box.appendChild(approvalCard(r.action_id, r.label));
             } else {
-                const text = r.error ? `✗ ${step.tool}: ${r.error}`
-                    : r.status === "planned" ? `◇ ${r.message}`
-                    : r.status === "done" ? `✓ ${r.label}`
-                    : `✓ ${step.tool}`;
-                box.appendChild(el("div", "step-line", text));
+                const detail = el("details","step-line");
+                const title = r.error ? "Failed" : r.status === "planned" ? "Planned" : "Tool result";
+                detail.appendChild(el("summary","",title + " / " + step.tool.replaceAll("_"," ")));
+                detail.appendChild(el("pre","",JSON.stringify({arguments:step.args,result:r},null,2)));
+                box.appendChild(detail);
             }
         }
         bubble.appendChild(box);
@@ -644,3 +691,45 @@ apiRequest("/auth/status").then(data => {
     refreshMemoryPanel();
     loadModels();
 }).catch(e => showError(e.message));
+
+function renderTasks() {
+    const tasks = JSON.parse(localStorage.getItem("cedarTasks") || "[]");
+    byId("tasks").replaceChildren(...tasks.map((task, index) => {
+        const row = document.createElement("div");
+        row.className = "row";
+        const use = document.createElement("button");
+        use.textContent = task.name;
+        use.onclick = () => {
+            if (promptBox.value && !confirm("Replace the current draft?")) return;
+            promptBox.value = task.prompt;
+            promptBox.dispatchEvent(new Event("input"));
+            byId("drawer").close();
+            promptBox.focus();
+        };
+        const remove = document.createElement("button");
+        remove.textContent = "Remove";
+        remove.onclick = () => {
+            if (!confirm("Remove this saved task?")) return;
+            tasks.splice(index,1);
+            localStorage.setItem("cedarTasks",JSON.stringify(tasks));
+            renderTasks();
+        };
+        row.append(use,remove);
+        return row;
+    }));
+}
+byId("saveTask").onsubmit = event => {
+    event.preventDefault();
+    const tasks = JSON.parse(localStorage.getItem("cedarTasks") || "[]");
+    const name = byId("taskName").value.trim();
+    const prompt = byId("taskPrompt").value.trim();
+    if (!name || !prompt || tasks.some(t => t.name === name)) {
+        byId("taskStatus").textContent = "Enter a unique task name and a request.";
+        return;
+    }
+    localStorage.setItem("cedarTasks",JSON.stringify([...tasks,{name,prompt}]));
+    byId("saveTask").reset();
+    byId("taskStatus").textContent = "Saved";
+    renderTasks();
+};
+window.addEventListener("cedar-authenticated",renderTasks);

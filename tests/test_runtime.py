@@ -95,3 +95,29 @@ def test_forget(api):
     saved = api.get("/memory/facts").json()[0]
     assert api.delete("/memory/facts/" + str(saved["id"])).status_code == 200
     assert not api.get("/memory/facts").json()
+
+def test_delete_chat_and_keep_approved_memory(api):
+    cid = api.post("/conversations", json={}).json()["id"]
+    api.post(f"/conversations/{cid}/messages",json={"content":"Can you check docker installation?"})
+    assert api.get("/conversations").json()[0]["title"] == "Check docker installation?"
+    item = api.post("/memory/proposals",json={"content":"Uses Git", "source_conversation_id":cid}).json()
+    api.post(f"/memory/proposals/{item['id']}/decision",json={"approved":True})
+    server.memory_manager.save_summary(cid,"Test",1)
+    assert api.delete("/conversations/"+cid).status_code == 200
+    assert api.get("/conversations/"+cid).status_code == 404
+    assert api.get("/memory/facts").json()[0]["content"] == "Uses Git"
+    with server.memory_manager.connect() as db:
+        for table in ("messages","summaries","memory_proposals"):
+            assert db.execute("SELECT count(*) FROM "+table).fetchone()[0] == 0
+        if server.memory_manager.searchable:
+            assert not db.execute("SELECT rowid FROM message_search WHERE message_search MATCH 'docker'").fetchall()
+
+
+def test_legacy_title(tmp_path):
+    db = tmp_path/"test.db"
+    manager=MemoryManager(db_path=db)
+    cid=manager.create_conversation()["id"]
+    manager.add_message(cid,"user","please find a file named sai")
+    with manager.connect() as conn:
+        conn.execute("UPDATE conversations SET title='New conversation'")
+    assert MemoryManager(db_path=db).list_conversations()[0]["title"] == "Find a file named sai"

@@ -93,6 +93,7 @@ _REQUEST_CUES = {
 }
 
 _GROUNDED_ARGUMENTS = {
+    "find_files": ("name",),
     "launch_app": ("app",),
     "read_window": ("window",),
     "type_text": ("window", "text"),
@@ -289,6 +290,22 @@ def _request_is_grounded(calls, user_text):
             continue
         if not isinstance(args, dict):
             return False
+        if name == "find_files":
+            term = str(args.get("name", "")).strip().casefold()
+            if not term or term not in user_text.casefold() or not request_words.intersection({"file","files","filename","folder","laptop","computer","pc","drive","disk","desktop","downloads","documents"}):
+                return False
+            continue
+        if name == "manage_app":
+            key = str(args.get("app", "")).lower().replace(" ", "")
+            key = {"dockerdesktop":"docker","visualstudiocode":"vscode"}.get(key,key)
+            text = user_text.casefold().replace(" ", "").replace("visualstudiocode","vscode")
+            if key not in ("docker","git","vscode") or key not in text:
+                return False
+            cues = {"install":{"install","download","setup"}, "path":{"path"}, "open":{"open","launch","start","run"}}
+            if any(not cues.get(op.strip().lower(),set()).intersection(request_words)
+                   for op in str(args.get("actions","")).split(",")):
+                return False
+            continue
         if name == "launch_app":
             if _app_argument_is_grounded(args.get("app"), user_text):
                 continue
@@ -322,6 +339,8 @@ def _rejected_tool_reply():
 def run_agent(client, user_text: str, context: str = "", mode: str = "manual") -> Dict[str, Any]:
     """mode: "manual" queues actions for the user, "auto" runs them and keeps going,
     "plan" runs read-only tools and describes the actions it would take."""
+    if re.fullmatch(r"\s*(hi|hello|hey|good (?:morning|evening|afternoon))[!. ]*", user_text, re.I) and getattr(client,"native_router",False) and not getattr(client, "chat_only", False):
+        return {"answer":"Hello! What would you like to do?", "steps":[]}
     # Keep each stage's system prompt stable so Ollama can reuse its cached prefix.
     # Do not let previous plans or queued actions become fresh instructions.
     context = re.sub(r"(?m)^Assistant: (?:Queued:|Waiting for your approval:).*(?:\n(?!User:|Assistant:).*)*",
@@ -340,6 +359,9 @@ def run_agent(client, user_text: str, context: str = "", mode: str = "manual") -
             return {"answer": str(exc), "steps": []}
         guide = SYSTEM + """
 Respond in English. Infer the goal from conversational English, shorthand and typos.
+Use find_files to locate files on the laptop. list_files only lists one workspace folder.
+Use system_info for local machine details. For Docker, Git and VS Code use manage_app
+with one comma-separated set of requested operations. Never claim installation before verification.
 Choose tools yourself by their descriptions. Never ask for tool names.
 If asked to open a browser alone, launch it. If asked how to do something,
 explain without acting. Respect negation. Report only what tool results confirm.
@@ -360,7 +382,30 @@ brave and query Hyderabad weather. Only the last user message requests actions."
                 "access to tools. Explain any requested action without claiming to perform it.")
             reply = client.chat(native_messages)
             return {"answer": reply.get("content") or "No answer returned.", "steps": []}
-        plan = client.chat(native_messages, tools=SCHEMAS)
+        explicit = re.fullmatch(
+            r"\s*(?:(?:can|could|would) (?:u|you) )?(?:please )?(?:find|locate|search for|look for) "
+            r"(?:a |the )?file (?:named? |called )?[\"']?([\w.-]+)[\"']?"
+            r"(?: (?:on|in|across) (?:my |the )?(?:laptop|computer|pc|system))?[? ]*",
+            user_text, re.I)
+        package = re.fullmatch(
+            r"\s*(?:(?:can|could|would) (?:u|you) )?(?:please )?install (docker(?: desktop)?|git|vs code)"
+            r"(?P<after>(?:(?:,? (?:and |then )?)(?:open|launch|start|set|add|it|docker|application|to|in|the|my|env|environment|user|path|desktop|git|vs|code))*)[.?! ]*",
+            user_text, re.I)
+        if re.fullmatch(r"(?:check|show|tell me|what are) (?:me )?(?:my |the )?(?:computer |pc |laptop |system )?(?:specs|specifications|disk space|storage)(?: and available disk space)?[?. ]*", user_text, re.I):
+            plan = {"tool_calls":[{"function":{"name":"system_info","arguments":{}}}]}
+        elif package:
+            after = package["after"].lower().split()
+            actions = ["install"]
+            if "path" in after:
+                actions.append("path")
+            if {"open","launch","start"}.intersection(after):
+                actions.append("open")
+            plan = {"tool_calls":[{"function":{"name":"manage_app","arguments":
+                    {"app":package[1],"actions":",".join(actions)}}}]}
+        elif explicit:
+            plan = {"tool_calls":[{"function":{"name":"find_files","arguments":{"name":explicit[1]}}}]}
+        else:
+            plan = client.chat(native_messages, tools=SCHEMAS)
     else:
         intent = client.chat([
             {"role": "system", "content": INTENT_SYSTEM},
@@ -515,7 +560,7 @@ brave and query Hyderabad weather. Only the last user message requests actions."
         waiting = []
         for name, args in calls:
             result = call_tool(name, args, plan_only=(mode == "plan"))
-            if mode == "auto" and result.get("status") == "awaiting_approval":
+            if mode == "auto" and result.get("status") == "awaiting_approval" and result.get("kind") != "system":
                 try:
                     result = approvals.decide(result["action_id"], True)
                 except Exception as exc:  # report to the model so it can adapt
@@ -530,6 +575,22 @@ brave and query Hyderabad weather. Only the last user message requests actions."
             if result.get("status") == "awaiting_approval":
                 waiting.append(result)
 
+        if not waiting and steps and all(s["tool"] in {"find_files","list_files","system_info"} for s in steps):
+            reports = []
+            for step in steps:
+                result = step["result"]
+                if "error" in result:
+                    reports.append("Check failed: " + str(result["error"]))
+                elif step["tool"] == "find_files":
+                    reports.append("\n".join([result["summary"], *result["paths"]]))
+                elif step["tool"] == "system_info":
+                    reports.append(json.dumps(result, indent=2))
+                else:
+                    names = [f["name"] for f in result.get("files",[]) if isinstance(f,dict) and "name" in f]
+                    reports.append("Only the selected Cedar workspace folder was listed. No subfolders or other drives were searched.\n" +
+                                   ("\n".join(names[:100]) or "No entries returned.") +
+                                   ("\nShowing the first 100 entries." if len(names)>100 else ""))
+            return {"answer":"\n\n".join(reports),"steps":steps}
         # Manual mode: the user decides next; skip another slow model call.
         if waiting:
             return {"answer": _queued_reply(waiting), "steps": steps}

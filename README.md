@@ -20,7 +20,7 @@ Select the model from the top bar. Refresh models after installing a new one. Th
 
 ## Controls
 
-Manual asks before actions. Plan allows reads and previews actions. Auto can launch programs, type and write files immediately. Watch Auto sessions and switch to Manual before handling sensitive material. Window text, documents and skills can mislead an AI. Search opens a results page. It does not read the results or control arbitrary websites. No general terminal, Git push or executable plugin installation is exposed to the model.
+See [Windows automation](docs/USER_GUIDE.md#windows-automation) for laptop searches, saved tasks and software management. Manual asks before actions. Plan allows reads and previews actions. Auto can launch programs, type and write files immediately. Managed software installation and user PATH changes always show an approval card. Watch Auto sessions and switch to Manual before handling sensitive material. Window text, documents and skills can mislead an AI. Search opens a results page. It does not read the results or control arbitrary websites. No general terminal, Git push or executable plugin installation is exposed to the model.
 
 Settings contains pending approvals, memory, skills and registered tools. See docs/USER_GUIDE.md for examples and docs/ROUTING_TRIAL.md for evaluation.
 

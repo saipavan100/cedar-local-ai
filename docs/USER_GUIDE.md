@@ -46,6 +46,21 @@ Choose a model showing Chat and tools. Use Manual while learning what your model
 
 Search opens results. A browser launch does not prove the page loaded. A Manual approval executes the queued action. Send a follow-up to continue if necessary. The model receives at most four tool rounds and three calls per round. It may still misunderstand a request.
 
+## Windows automation
+
+Use a model with tool support. Start in Plan to inspect a proposed change. Plan still allows read-only searches.
+
+- "Find a file named sai on my laptop" matches filename fragments without reading file contents. Search covers accessible local fixed drives, skips links and reparse points, and stops after 45 seconds or 50 matches. A partial search cannot rule out other matches. Ordinary file reads and writes stay in the Cedar workspace.
+- "Check my computer specs and available disk space" reports processor information, drive space, Windows version and selected commands visible to the server.
+- "Install Docker Desktop and add it to PATH and open it" requests one reviewed action. The catalog supports Docker Desktop, Git and VS Code. Review the WinGet package and actions in the approval card. Windows may require administrator approval, installer terms, additional components, or a restart. Installation uses standard folders. If an installer needs interaction, finish the installation manually. Launching a program does not establish that its services are ready.
+- "Add Docker to my user PATH" uses the verified CLI folder. Open a new terminal to pick up changes. Restart Cedar to refresh its own environment.
+
+Expand a tool result to inspect its arguments and output. Under Settings, Saved tasks stores named prompts in this browser profile. Select one to place it in the composer, review it, then send. Saved tasks persist when you sign out or delete chats. Do not store credentials.
+
+## Chat history and appearance
+
+Use Find a chat to filter by title. Titles are derived locally from the first message. Existing generic titles are updated at startup. The trash button asks for confirmation before deleting the chat, messages, summary and attached proposals. Approved facts remain available under Memory. Deleting a chat does not revoke pending approvals or erase backups and audit records. The theme button switches between light and dark and remembers the choice in this browser.
+
 ## Context
 
 Cedar uses recent messages, a rolling summary generated in the background, and saved facts. SQLite FTS5 ranks earlier excerpts in this conversation by keyword relevance. Without FTS5 the remaining memory layers still work. Context is capped at 6000 characters before model instructions, skill notes and tool results. Keyword search can miss synonyms. It is not semantic search.

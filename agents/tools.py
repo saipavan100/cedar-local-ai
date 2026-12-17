@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Tuple
 from urllib.parse import quote_plus
 
-from agents import approvals
+from agents import approvals, system_tools
 from agents import desktop_automation as desktop
 from agents.secure_file_tools import get_file_tools
 
@@ -155,6 +155,13 @@ def write_file(path, content):
 
 
 TOOLS = {t.name: t for t in [
+    Tool("find_files", "Recursively find local filenames on the laptop. Supply the literal filename fragment, no wildcards. Default all fixed drives.",
+         system_tools.find_files, "read", {"name": ("string","Filename fragment"), "drive": ("string","Optional drive letter")}, ("name",)),
+    Tool("system_info", "Inspect this computer's OS, processor, disk space, drive letters and installed command paths.",
+         system_tools.system_info, "read"),
+    Tool("manage_app", "Install, set user PATH or launch Docker Desktop, Git or VS Code. Combine requested steps in one call.",
+         system_tools.manage_app, "act", {"app": ("string","docker, git or vscode"),
+         "actions": ("string","Comma separated subset of install,path,open. Include only requested actions.")}, ("app","actions")),
     Tool("launch_app", "Open any installed application on the laptop by name, "
          "e.g. Outlook, VS Code, Notepad, Calculator, Settings, Spotify.",
          launch_app, "act", {"app": ("string", "App name as the user said it")}, ("app",)),
@@ -169,7 +176,7 @@ TOOLS = {t.name: t for t in [
          type_text, "act",
          {"window": ("string", "Part of the window title, e.g. Notepad"),
           "text": ("string", "Exact text to type")}, ("window", "text")),
-    Tool("search_web", "Search the web in a browser. Use for any search, music, video or "
+    Tool("search_web", "Search the web in a browser. Use for online searches, music, video or "
          "'look up' request. site: google, youtube, github or wikipedia.",
          search_web, "act",
          {"query": ("string", "What to search for"),

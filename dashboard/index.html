@@ -2,13 +2,15 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cedar | Local assistant</title>
-<link rel="stylesheet" href="/static/styles.css?v=3">
-<script src="/static/script.js?v=3" defer></script>
+<link rel="stylesheet" href="/static/styles.css?v=4">
+<script src="/static/script.js?v=4" defer></script>
 </head><body>
 <aside id="history">
   <div class="brand"><svg viewBox="0 0 32 32" width="30" aria-hidden="true"><path fill="currentColor" d="M16 1 6 13h6L3 23h11v7h4v-7h11l-9-10h6Z"/></svg>Cedar</div>
   <button id="newChat" class="primary">New chat</button>
+  <input id="filter" type="search" placeholder="Find a chat" aria-label="Filter chats">
   <h3>Recent chats</h3><div id="conversationList"></div>
+  <button id="theme">Dark mode</button>
   <div class="runtime"><strong id="runtime">Checking Ollama</strong><small id="route"></small>
   <button id="refresh">Refresh models</button></div>
 </aside>
@@ -21,19 +23,22 @@
 <div id="notice" role="status" hidden></div>
 <section id="chat">
 <div id="welcome">
-<div class="kicker">LOCAL ASSISTANT</div>
-<h1>How can I help?</h1>
-<p>Ask a question or describe a task in your own words.</p>
+<div class="kicker">CEDAR FOR WINDOWS</div>
+<h1>What can I help with?</h1>
+<p>Ask a question, find a file or run a task on this PC.</p>
 <div class="suggestions">
 <button class="suggestion" data-prompt="Search for Python tutorials in Brave."><b>Search in Brave</b>Find Python tutorials</button>
 <button class="suggestion" data-prompt="Which windows are open right now?"><b>Check my desktop</b>List open windows</button>
-<button class="suggestion" data-prompt="List the files in my workspace."><b>Explore files</b>See my workspace</button>
-<button class="suggestion" data-prompt="Write a Python function that removes duplicate lines."><b>Write code</b>Remove duplicate lines</button>
+<button class="suggestion" data-prompt="Find a file named resume on my laptop"><b>Find a file</b>Search local drives</button>
+<button class="suggestion" data-prompt="Check my computer specs and available disk space"><b>Check my PC</b>See storage and system details</button>
 </div></div>
 <h2 id="conversationTitle" hidden>New conversation</h2>
 <div id="messages" aria-live="polite"></div></section>
 <footer><div class="composer"><textarea id="prompt" rows="2" placeholder="Message Cedar" aria-label="Message Cedar"></textarea><button id="send" class="primary">Send</button></div>
 <small id="modeFooterText">Every action waits for your approval.</small></footer></main>
+<dialog id="deleteChat"><h2>Delete chat?</h2><p id="deleteTitle"></p>
+<p>This removes the conversation, summary and memory suggestions. Approved facts remain in Memory. This cannot be undone.</p>
+<div class="row"><button id="cancelDelete">Cancel</button><button id="confirmDelete">Delete chat</button></div></dialog>
 <dialog id="drawer">
 <div class="row"><h2>Settings</h2><button id="close">Close</button></div>
 <details open><summary>Actions</summary>
@@ -60,6 +65,11 @@
         </section>
 
         </details>
+<details><summary>Saved tasks</summary>
+<p>Save a request to reuse in this browser. Select it to review the text before sending. Keep passwords and keys out of saved tasks.</p>
+<form id="saveTask"><input id="taskName" required maxlength="48" placeholder="Task name" aria-label="Task name">
+<textarea id="taskPrompt" required maxlength="1600" rows="4" placeholder="What should Cedar do?" aria-label="Saved request"></textarea>
+<button>Save task</button></form><p id="taskStatus" role="status"></p><div id="tasks"></div></details>
 <details><summary>Skills and tools</summary>
 <p>Import a trusted Markdown instruction file up to 8 KB. Select a saved skill to use it in your next message.</p>
 <form id="install"><input required id="skillName" placeholder="Skill name" aria-label="Skill name" pattern="[a-z][a-z0-9_\-]{0,39}">

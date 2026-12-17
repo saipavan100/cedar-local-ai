@@ -5,6 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+def chat_title(text):
+    cleaned = re.sub(r"^/skill\s+\S+\s+", "", " ".join(text.split()))
+    cleaned = re.sub(r"^(?:(?:can|could|would) (?:u|you) |please )+", "", cleaned, flags=re.I)
+    return cleaned[:1].upper() + cleaned[1:57] if cleaned else "Untitled chat"
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -85,11 +91,16 @@ class MemoryManager:
                     ON memory_proposals(status, id);
             """)
 
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("""SELECT id, created_at, (SELECT content FROM messages
+                WHERE conversation_id=conversations.id AND role='user' ORDER BY id LIMIT 1) AS first_text
+                FROM conversations WHERE title='New conversation'""").fetchall()
+            db.executemany("UPDATE conversations SET title=? WHERE id=?",
+                           [(chat_title(row["first_text"]), row["id"]) for row in old if row["first_text"]])
             self.searchable = bool(db.execute(
                 "SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0])
             if self.searchable:
                 # External content keeps the transcript authoritative. Backfill on migration.
-                db.execute("BEGIN IMMEDIATE")
                 if not db.execute("SELECT 1 FROM sqlite_master WHERE name='message_search'").fetchone():
                     db.execute("""CREATE VIRTUAL TABLE message_search USING fts5(
                         content, content='messages', content_rowid='id')""")
@@ -170,6 +181,12 @@ class MemoryManager:
         result["summary"] = dict(summary) if summary else None
         return result
 
+    def delete_conversation(self, cid):
+        with self.connect() as db:
+            db.execute("DELETE FROM memory_proposals WHERE source_conversation_id=?", (cid,))
+            if not db.execute("DELETE FROM conversations WHERE id=?", (cid,)).rowcount:
+                raise KeyError("Conversation not found")
+
     def add_message(self, cid, role, content):
         if role not in ("user", "assistant"):
             raise ValueError("Invalid message role")
@@ -192,7 +209,7 @@ class MemoryManager:
             db.execute(
                 "UPDATE conversations SET updated_at=?, title=CASE WHEN title='New conversation' "
                 "AND ?='user' THEN ? ELSE title END WHERE id=?",
-                (timestamp, role, content.strip()[:50], cid)
+                (timestamp, role, chat_title(content), cid)
             )
             return cursor.lastrowid
 

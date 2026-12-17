@@ -22,7 +22,7 @@ from agents import approvals
 from agents.agent_loop import run_agent
 from agents.approvals import register_routes as register_approval_routes
 
-app = FastAPI(title="Cedar", version="0.2.0")
+app = FastAPI(title="Cedar", version="0.3.0")
 from api.local_auth import install_auth
 install_auth(app)
 # Dashboard frontend
@@ -45,7 +45,7 @@ ollama_client = OllamaClient()
 
 @app.get("/ready")
 def ready():
-    return {"service": "cedar"}
+    return {"service": "cedar", "version": app.version}
 
 
 class ModelChoice(BaseModel):
@@ -166,6 +166,15 @@ def create_conversation(req: ConversationCreateRequest):
 @app.get("/conversations")
 def list_conversations():
     return memory_manager.list_conversations()
+
+
+@app.delete("/conversations/{conversation_id}")
+def delete_conversation(conversation_id: str):
+    try:
+        memory_manager.delete_conversation(conversation_id)
+    except KeyError:
+        raise HTTPException(404, "Conversation not found")
+    return {"deleted": True}
 
 
 @app.get("/conversations/{conversation_id}")
