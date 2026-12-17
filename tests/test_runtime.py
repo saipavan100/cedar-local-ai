@@ -190,3 +190,15 @@ def test_interruptible_network_wait():
         finally:
             jobs.finish("test",token)
     asyncio.run(example())
+
+
+def test_direct_command_approval(api,monkeypatch,tmp_path):
+    monkeypatch.setattr(approvals,"AUDIT_FILE",tmp_path/"audit")
+    monkeypatch.setattr(approvals,"get_mode",lambda:"auto")
+    monkeypatch.setattr(server,"select",lambda base: pytest.fail("No model required"))
+    cid=api.post("/conversations",json={}).json()["id"]
+    data=api.post(f"/conversations/{cid}/messages",json={"content":"/run Write-Output cedar-test"}).json()
+    pending=data["steps"][0]["result"]
+    assert pending["status"]=="awaiting_approval"
+    reply=api.post("/approvals/"+pending["action_id"]+"/approve").json()
+    assert reply["exit_code"]==0 and "cedar-test" in reply["message"]

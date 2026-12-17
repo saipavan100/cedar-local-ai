@@ -104,9 +104,10 @@ def decide(action_id, approved):
     except Exception as exc:
         audit("execute", label, "failed: " + str(exc)[:200])
         raise
-    audit("execute", label, "success")
     result = result if isinstance(result, dict) else {"result": result}
-    return {"label": label, **result, "status": "done"}
+    failed = result.get("exit_code",0) != 0
+    audit("execute", label, "failed" if failed else "success")
+    return {"label": label, **result, "status": "failed" if failed else "done"}
 
 
 # -- HTTP ----------------------------------------------------------------
@@ -138,6 +139,12 @@ def register_routes(app):
         authorize(authorization)
         return {"items": pending_items()}
 
+    @app.post("/approvals/{action_id}/stop")
+    async def stop_terminal(action_id: str, authorization: str = Header(default="")):
+        authorize(authorization)
+        jobs.cancel(("terminal",action_id))
+        return {"requested":True}
+
     @app.post("/approvals/{action_id}/{decision}")
     def approvals_decide(action_id: str, decision: str, authorization: str = Header(default="")):
         authorize(authorization)
@@ -147,9 +154,21 @@ def register_routes(app):
             with LOCK:
                 pending = PENDING.get(action_id, {})
                 record = pending.get("record")
-            outcome = decide(action_id, decision == "approve")
+            if pending.get("kind")=="terminal" and decision=="approve":
+                key = ("terminal",action_id)
+                token = jobs.start(key)
+                try:
+                    outcome = decide(action_id,True)
+                except jobs.Stopped:
+                    outcome = {"status":"failed","message":"Stop requested. Check any changes already made."}
+                except (OSError,ValueError) as exc:
+                    outcome = {"status":"failed","message":str(exc)}
+                finally:
+                    jobs.finish(key,token)
+            else:
+                outcome = decide(action_id, decision == "approve")
             if record:
-                answer = "Browser request rejected." if decision == "reject" else outcome.get("message")
+                answer = "Request rejected." if decision == "reject" else outcome.get("message")
                 if answer:
                     try:
                         record(answer)

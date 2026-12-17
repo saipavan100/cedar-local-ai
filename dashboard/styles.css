@@ -137,3 +137,11 @@ h4.answer-line{margin:1em 0 .35em;font-size:1.1em}
 .copy-action,.more-files{padding:6px 10px;font-size:12px;color:var(--accent)}
 .file-results .row{margin-top:12px}
 .message-content.working{font-size:14px;color:var(--muted)}
+
+#terminalOptions:not([hidden]){display:flex;gap:8px;margin-bottom:10px}
+#workdir{min-width:0;flex:1}
+#terminalMode{border-radius:20px;font-size:13px;padding:6px 14px}
+#terminalMode[aria-pressed=true]{background:#21735d;color:white}
+.approval-card .memory-content,.approval-result{white-space:pre-wrap;overflow-wrap:anywhere}
+.approval-card .memory-content{font:14px/1.5 Consolas,monospace;user-select:all}
+@media(max-width:550px){.browser-bar{flex-wrap:wrap;gap:6px}#webHint{width:100%}}

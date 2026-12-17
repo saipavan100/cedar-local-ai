@@ -1,8 +1,23 @@
 const byId = id => document.getElementById(id);
 let ready = false;
 let webMode = false;
+let terminalMode = false;
+byId("terminalMode").onclick = () => {
+    const enabled = !terminalMode;
+    setWebMode(false);
+    terminalMode = enabled;
+    byId("terminalMode").setAttribute("aria-pressed",String(enabled));
+    byId("terminalOptions").hidden = !enabled;
+    if (enabled) {
+        byId("webHint").textContent = "Review commands before running. Keep credentials out of chat.";
+        byId("prompt").placeholder = "Describe a task or use /run git status";
+    }
+};
 function setWebMode(enabled) {
     webMode = enabled;
+    terminalMode = false;
+    byId("terminalMode").setAttribute("aria-pressed","false");
+    byId("terminalOptions").hidden = true;
     byId("webMode").setAttribute("aria-pressed",String(enabled));
     byId("webHint").textContent = enabled ? "Separate window for this chat. Clicks and fills need review." : "Use Browser to interact with a page.";
     byId("prompt").placeholder = enabled ? 'Search for "Python docs" and open the first result' : "Message Cedar";
@@ -210,11 +225,12 @@ function showStopped(job) {
 
 async function sendMessage(text) {
     if (busy || !text.trim()) return;
-    if (!ready && (webMode || !/\bfiles?\b/i.test(text))) { byId("notice").hidden = false; return; }
+    if (!ready && !text.startsWith("/run ") && !/\b(?:pods?|nodes?|minikube|docker|cli tools)\b/i.test(text) && (webMode || !/\bfiles?\b/i.test(text))) { byId("notice").hidden = false; return; }
 
     busy = true;
     promptBox.value = "";
     promptBox.style.height = "auto";
+    byId("terminalMode").disabled = true;
     byId("webMode").disabled = true;
     sendButton.disabled = true;
     byId("model").disabled = byId("modeSelect").disabled = true;
@@ -263,7 +279,7 @@ async function sendMessage(text) {
             {
                 method: "POST",
                 signal:job.controller.signal,
-                body: JSON.stringify({ content: text, browser: webMode, request_id:job.id })
+                body: JSON.stringify({ content: text, browser: webMode, shell:terminalMode ? byId("shell").value : null, folder:terminalMode ? byId("workdir").value.trim() : "", request_id:job.id })
             }
         );
 
@@ -299,6 +315,7 @@ async function sendMessage(text) {
         busy = false;
         updateMemoryControls();
         refreshMemoryPanel();
+        byId("terminalMode").disabled = false;
         byId("webMode").disabled = false;
         sendButton.disabled = false;
         byId("model").disabled = byId("modeSelect").disabled = false;
@@ -554,7 +571,7 @@ updateMemoryControls();
                 const response = bubble && bubble.querySelector(".message-content");
                 if (response) {
                     const waiting = `Waiting for your approval: ${card.dataset.approvalLabel}`;
-                    const status = state === "done" ? "Approved and completed"
+                    const status = state === "failed" ? "Command failed" : state === "done" ? "Approved and completed"
                         : state === "rejected" ? "Approval rejected"
                         : "No longer pending";
                     response.textContent = response.textContent.replace(
@@ -593,10 +610,19 @@ updateMemoryControls();
         async function decide(decision) {
             if (card.dataset.approvalState !== "pending") return;
             setApprovalState(id, "deciding", decision === "approve" ? "Approving..." : "Rejecting...");
+            const stop = el("button","reject","Stop command");
+            if (decision==="approve" && /^(powershell|cmd|wsl|git-bash) in /.test(label)) {
+                actions.appendChild(stop);
+                stop.onclick = async () => {
+                    await call("/approvals/" + encodeURIComponent(id) + "/stop",{method:"POST"});
+                    stop.disabled = true;
+                    stop.textContent = "Stopping";
+                };
+            }
             try {
                 const data = await call(`/approvals/${encodeURIComponent(id)}/${decision}`,
                                         {method: "POST", body: "{}"});
-                setApprovalState(id, data.status === "rejected" ? "rejected" : "done",
+                setApprovalState(id, data.status === "failed" ? "failed" : data.status === "rejected" ? "rejected" : "done",
                                  data.status === "rejected" ? "Rejected" : (data.message || "Done"));
             } catch (error) {
                 try {

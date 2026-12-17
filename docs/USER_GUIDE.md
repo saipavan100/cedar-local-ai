@@ -103,3 +103,11 @@ A note may contain up to 8192 bytes of UTF-8 text. Reusing a name is blocked. Re
 ## Troubleshooting
 
 Use Refresh models after starting Ollama. Run ollama list to inspect installed tags. Use ollama ps during generation to see processor use. The file data/model.txt records the selected tag. If another instance owns port 8080, close it before starting this one. Use stop-local-ai.ps1 to stop the server started by this version. Ollama remains available to other apps.
+
+## Terminal and Kubernetes
+
+Ask "How many pods and nodes are running in Minikube?" or "List running Docker containers" in regular chat. These diagnostics run local CLIs without waiting for Qwen. Without an explicit Minikube target the current kubectl context is used. Pod counts include all namespaces unless you say "namespace NAME". Running is a pod phase, while Ready is a node condition. Connection failures produce unavailable counts.
+
+For other tools choose Terminal, select PowerShell, CMD, WSL or Git Bash and enter a local working folder. Use plain English to request a command proposal or type /run git status to supply the exact command. Read every proposed command before approving it. Even Auto requires approval for general terminal commands. Plan previews them. The command runs in a new non-interactive process with the Cedar account's permissions. It cannot inherit an existing tab's variables or interactive prompts. WSL and Git Bash need separate installation. Commands can modify files or send data. Keep secrets out of chat, commands and output. Logs and history may retain them.
+
+The command card displays an exit code and bounded output. Stop can terminate the shell but cannot undo changes or guarantee that child processes stop. Long commands time out after five minutes.
