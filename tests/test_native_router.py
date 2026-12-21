@@ -67,3 +67,31 @@ def test_auto_browser_search_once(monkeypatch):
     result = loop.run_agent(model, "Look up train tickets using Brave", mode="auto")
     assert decisions == [("one", True)]
     assert result["steps"][0]["args"]["browser"] == "brave"
+
+
+class Inspector(Model):
+    def inspect_goal(self, goal, evidence, history):
+        self.evidence = evidence
+        return self.decision
+
+
+@pytest.mark.parametrize("with_tool", [True, False])
+def test_incomplete_local_answer_requires_evidence(monkeypatch, with_tool):
+    reply = {"tool_calls":[{"function":{"name":"system_info","arguments":{}}}]}
+    model = Inspector(reply if with_tool else {"content":"It booted yesterday."})
+    model.decision = {"state":"inspect","command":"Get-CimInstance Win32_OperatingSystem | Select LastBootUpTime"}
+    monkeypatch.setattr(loop, "call_tool", lambda *a, **kw: {"windows":"11"})
+    monkeypatch.setattr(loop.approvals, "queue", lambda kind,label,fn: {
+        "message":label, "status":"awaiting_approval", "action_id":"test"})
+    result = loop.run_agent(model, "When did my laptop last boot?")
+    assert bool(model.evidence) == with_tool
+    assert result["steps"][-1]["result"]["status"] == "awaiting_approval"
+    assert "LastBootUpTime" in result["answer"] and "yesterday" not in result["answer"]
+
+
+@pytest.mark.parametrize("decision", [{"state":"covered"}, {}, {"state":"unclear"}])
+def test_no_evidence_no_claim(decision):
+    model = Inspector({"content":"Your laptop has 8 monitors"})
+    model.decision = decision
+    result = loop.run_agent(model, "How many monitors are on my laptop?")
+    assert "couldn't verify" in result["answer"] and not result["steps"]

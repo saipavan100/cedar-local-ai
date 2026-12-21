@@ -514,7 +514,7 @@ def propose(client,text,shell,folder,mode,history=(),*,first=None,observations=(
             decision=next_command(client,text,shell,seen)
             jobs.check()
             state=decision.get("state")
-            if state=="done" and code==0:
+            if state=="done" and code==0 and (combined or not local_request(text)):
                 return reply
             reply["incomplete"]=True
             if len(seen)>=10:

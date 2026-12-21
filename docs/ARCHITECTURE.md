@@ -4,6 +4,14 @@ Cedar runs a chat dashboard, a Python API and a private Ollama server on your co
 
 [First launch](#first-launch) · [Request routing](#how-a-request-runs) · [Permissions](#permissions-and-trust) · [Troubleshooting](#troubleshooting) · [Developer checks](#developer-checks)
 
+## Checking local answers
+
+For a local question such as “Which three processes on my laptop have the most handles?”, a list of CPU specifications cannot establish the answer. The native Ollama chat path now reviews model-selected system information and local file listings against the original goal. It also checks local requests that received a text answer without any tool evidence.
+
+The model receives up to three recent tool results and a short history excerpt. A structured decision can accept existing evidence, ask for another inspection or report uncertainty. An answer with no observations cannot be accepted as verified. A proposed Windows PowerShell 5.1 command enters the existing terminal review queue. Review the command before approval. Auto mode can run only its existing fixed set of checks without review.
+
+After execution the terminal planner checks output and exit status, stops repeated commands and limits the chain to ten steps. An empty result alone cannot confirm a local inspection. The model can still choose an incorrect property or overlook a missing fact. Compare its conclusion with the actual output. Direct diagnostic shortcuts, browser requests, Plan mode and chat-only models use separate paths.
+
 ## First launch
 
 Use a trusted checkout in a user-writable Windows folder. You need Python 3.12 on PATH, .NET Framework 4.8 with the 64-bit C# compiler, a per-user Ollama installation, and Chrome or Edge. The download step needs internet access. The local model does not need a paid API key.
