@@ -16,9 +16,19 @@ def test_crew_ui():
         page = browser.new_page(viewport={"width":1300,"height":820})
         selected = ["qwen3:4b-instruct-2507-q4_K_M"]
         errors = []
+        pending = []
         page.on("pageerror",lambda e: errors.append(str(e)))
         def route(r):
             path = r.request.url.split("cedar.test")[-1].split("?")[0]
+            if path == "/approvals":
+                return r.fulfill(json={"items":pending})
+            if path == "/approvals/first/approve":
+                pending[:] = [{"kind":"terminal","action_id":"second","id":"second","label":"Get-NetAdapter"}]
+                return r.fulfill(json={"status":"failed","output":"old PowerShell error",
+                    "message":"Review the next command.","next_action":pending[0]})
+            if path == "/approvals/second/approve":
+                pending.clear()
+                return r.fulfill(json={"status":"done","message":"Wi-Fi is up.","output":"Wi-Fi Up"})
             if path.startswith("/static/portraits/"):
                 return r.fulfill(status=404,body="")
             if path=="/" or path.startswith("/static/"):
@@ -61,6 +71,22 @@ def test_crew_ui():
         page.wait_for_selector("#crewArt",state="attached")
         page.wait_for_timeout(350)
         page.click("#crewClose")
+        pending.append({"kind":"terminal","action_id":"first","id":"first","label":"first command",
+                        "status":"awaiting_approval"})
+        page.evaluate("""r => {
+            const bubble = document.createElement('div');
+            bubble.className='message';
+            bubble.innerHTML='<div class="message-content"></div>';
+            document.querySelector('#messages').append(bubble);
+            window.cedarRenderSteps(bubble,[{tool:'terminal',result:r}]);
+        }""", pending[0])
+        page.locator('#messages .approve').click()
+        page.locator('#messages [data-approval-id="second"] .approve').click()
+        page.wait_for_selector('#messages details:has-text("Command details")')
+        assert "Wi-Fi is up." in page.locator("#messages").inner_text()
+        assert "old PowerShell error" not in page.locator("#messages").inner_text()
+        page.locator('#messages summary:has-text("Previous attempt")').click()
+        assert "old PowerShell error" in page.locator("#messages").inner_text()
         assert page.input_value("#prompt")=="keep my draft"
         page.click("#newChat")
         assert page.locator(".skillFx").count()==1

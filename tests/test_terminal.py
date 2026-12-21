@@ -232,3 +232,24 @@ def test_auto_read_pipeline(monkeypatch, cmd):
 ])
 def test_unsafe_pipeline_requires_review(cmd):
     assert not terminal.safe_pipeline(cmd)
+
+
+def test_normalize_nested_filter():
+    pipeline = "Get-NetAdapter | Where-Object {$_.Name -like '*Ethernet*' -or $_.Name -like '*Wi-Fi*'} | Select-Object Name, Status, InterfaceDescription"
+    assert terminal.normalize_inspection(f'powershell -Command "({pipeline}).ToString()"') == pipeline
+    unsafe = 'powershell -Command "Get-Process | Stop-Process"'
+    assert terminal.normalize_inspection(unsafe) == unsafe
+
+
+def test_recovered_error_is_only_in_details(monkeypatch):
+    run = Mock(side_effect=[(1,"","old error"),(0,"Wi-Fi Up","")])
+    monkeypatch.setattr(terminal,"run_process",run)
+    model = Mock()
+    model.chat.side_effect = [
+        {"content":'{"state":"continue","command":"Get-NetAdapter | Select-Object Name, Status"}'},
+        {"content":'{"state":"done","answer":"Wi-Fi is up."}'}]
+    result = terminal.propose(model,"check adapters","powershell","","auto",first="Get-NetAdapter")
+    assert result["answer"] == "Wi-Fi is up."
+    detail = result["steps"][0]["result"]
+    assert detail["exit_code"] == 0 and not detail["incomplete"]
+    assert detail["attempts"][0]["output"] == "old error"

@@ -597,7 +597,7 @@ updateMemoryControls();
         document.body.dataset.mode = mode;
     }
 
-    function setApprovalState(id, state, message) {
+    function setApprovalState(id, state, message, data = {}) {
         const cards = document.querySelectorAll(".approval-card");
         for (const card of cards) {
             if (card.dataset.approvalId !== String(id)) continue;
@@ -606,7 +606,20 @@ updateMemoryControls();
             const text = card.closest(".message")?.querySelector(".message-content");
             if (card.dataset.kind === "terminal" && text && state !== "pending") {
                 text.textContent = state === "deciding" ? "Processing your decision…" : message;
-                if (state === "done") message = "Completed";
+                if (state !== "deciding") {
+                    const details = el("details", "step-line");
+                    const title = data.next_action ? "Previous attempt" :
+                        state === "done" ? "Command details" :
+                        state === "failed" ? "Diagnostic details" : "Request details";
+                    details.appendChild(el("summary","",title));
+                    const log = [card.dataset.approvalLabel,
+                        ...(data.attempts || []).map(a => a.command + "\n" + a.output),
+                        data.final_command, data.output || (state === "failed" ? message : "")
+                    ].filter(Boolean).join("\n\n");
+                    details.appendChild(el("pre", "", log));
+                    card.replaceWith(details);
+                    continue;
+                }
             }
             if (/^https:\/\/easychair\.org\/publications\/paper\/[\w-]+$/m.test(message)) {
                 renderAnswer(resultBox,message);
@@ -684,7 +697,7 @@ updateMemoryControls();
                     }
                 }
                 setApprovalState(id, data.status === "failed" ? "failed" : data.status === "rejected" ? "rejected" : "done",
-                                 data.status === "rejected" ? "Rejected" : (data.message || "Done"));
+                                 data.status === "rejected" ? "Rejected" : (data.message || "Done"), data);
             } catch (error) {
                 try {
                     const current = await call("/approvals");
