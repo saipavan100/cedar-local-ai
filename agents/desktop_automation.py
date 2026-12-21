@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from agents import approvals
 
-ROOT = Path(r"C:\LocalAI")
+ROOT = Path(__file__).resolve().parents[1]
 
 APP_PATHS = {
     "vscode": [

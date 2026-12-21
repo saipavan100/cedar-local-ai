@@ -6,6 +6,7 @@ agent loop itself when the mode is "auto").
 """
 
 import json
+from agents import jobs
 import secrets
 import threading
 import time
@@ -59,6 +60,7 @@ def set_mode(mode):
 
 def queue(kind, label, run):
     """Hold an action until approved. `run` is called with no arguments on approval."""
+    jobs.check()
     with LOCK:
         now = time.monotonic()
         for key in [k for k, v in PENDING.items() if v["expires"] <= now]:
@@ -67,6 +69,8 @@ def queue(kind, label, run):
             raise ValueError(f"There are already {MAX_PENDING} pending actions. Review them first.")
         action_id = uuid.uuid4().hex
         PENDING[action_id] = {"kind": kind, "label": label, "run": run, "expires": now + TTL_SECONDS}
+    if jobs.current.get():
+        jobs.current.get().pending.append(action_id)
     audit("prepare", label, "awaiting_user_approval")
     return {"status": "awaiting_approval", "action_id": action_id, "kind": kind, "label": label,
             "message": "Waiting for your approval: " + label}
@@ -91,17 +95,21 @@ def decide(action_id, approved):
         audit("expire", label, "expired")
         raise ValueError("Approval expired. Ask Cedar again.")
     if not approved:
+        if item.get("reject"):
+            item["reject"]()
         audit("reject", label, "rejected_by_user")
         return {"status": "rejected", "label": label}
+    jobs.check()
     audit("approve", label, "approved")
     try:
         result = item["run"]()
     except Exception as exc:
         audit("execute", label, "failed: " + str(exc)[:200])
         raise
-    audit("execute", label, "success")
     result = result if isinstance(result, dict) else {"result": result}
-    return {"label": label, **result, "status": "done"}
+    failed = result.get("exit_code",0) != 0 or result.get("incomplete",False)
+    audit("execute", label, "failed" if failed else "success")
+    return {"label": label, **result, "status": "failed" if failed else "done"}
 
 
 # -- HTTP ----------------------------------------------------------------
@@ -133,13 +141,53 @@ def register_routes(app):
         authorize(authorization)
         return {"items": pending_items()}
 
+    @app.get("/approvals/{action_id}/progress")
+    def approval_progress(action_id: str, authorization: str = Header(default="")):
+        authorize(authorization)
+        with jobs.lock:
+            job = jobs.running.get(("terminal",action_id))
+            return {"progress":job.progress if job else ""}
+
+    @app.post("/approvals/{action_id}/stop")
+    async def stop_terminal(action_id: str, authorization: str = Header(default="")):
+        authorize(authorization)
+        jobs.cancel(("terminal",action_id))
+        return {"requested":True}
+
     @app.post("/approvals/{action_id}/{decision}")
     def approvals_decide(action_id: str, decision: str, authorization: str = Header(default="")):
         authorize(authorization)
         if decision not in ("approve", "reject"):
             raise HTTPException(status_code=404, detail="Use approve or reject")
         try:
-            return decide(action_id, decision == "approve")
+            with LOCK:
+                pending = PENDING.get(action_id, {})
+                record = pending.get("record")
+            if pending.get("kind") in ("terminal","browser","workflow") and decision=="approve":
+                key = ("terminal",action_id)
+                token = jobs.start(key)
+                try:
+                    outcome = decide(action_id,True)
+                except jobs.Stopped:
+                    outcome = {"status":"failed","message":"Stop requested. Check any changes already made."}
+                except (OSError,ValueError) as exc:
+                    outcome = {"status":"failed","message":str(exc)}
+                finally:
+                    jobs.finish(key,token)
+            else:
+                outcome = decide(action_id, decision == "approve")
+            if record:
+                follow = outcome.get("next_action",{})
+                with LOCK:
+                    if follow.get("action_id") in PENDING:
+                        PENDING[follow["action_id"]]["record"]=record
+                answer = "Request rejected." if decision == "reject" else outcome.get("message")
+                if answer:
+                    try:
+                        record(answer)
+                    except KeyError:
+                        pass
+            return outcome
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         except ValueError as exc:

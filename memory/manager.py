@@ -1,7 +1,14 @@
 import sqlite3
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+def chat_title(text):
+    cleaned = re.sub(r"^/skill\s+\S+\s+", "", " ".join(text.split()))
+    cleaned = re.sub(r"^(?:(?:can|could|would) (?:u|you) |please )+", "", cleaned, flags=re.I)
+    return cleaned[:1].upper() + cleaned[1:57] if cleaned else "Untitled chat"
 
 
 def now():
@@ -34,6 +41,11 @@ class MemoryManager:
                     title TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS task_progress (
+                    cid TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+                    run_id TEXT NOT NULL, snapshot TEXT NOT NULL, updated TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS messages (
@@ -84,6 +96,72 @@ class MemoryManager:
                     ON memory_proposals(status, id);
             """)
 
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("""SELECT id, created_at, (SELECT content FROM messages
+                WHERE conversation_id=conversations.id AND role='user' ORDER BY id LIMIT 1) AS first_text
+                FROM conversations WHERE title='New conversation'""").fetchall()
+            db.executemany("UPDATE conversations SET title=? WHERE id=?",
+                           [(chat_title(row["first_text"]), row["id"]) for row in old if row["first_text"]])
+            self.searchable = bool(db.execute(
+                "SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0])
+            if self.searchable:
+                # External content keeps the transcript authoritative. Backfill on migration.
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE name='message_search'").fetchone():
+                    db.execute("""CREATE VIRTUAL TABLE message_search USING fts5(
+                        content, content='messages', content_rowid='id')""")
+                    db.execute("""CREATE TRIGGER message_add AFTER INSERT ON messages BEGIN
+                        INSERT INTO message_search(rowid,content) VALUES(new.id,new.content); END""")
+                    db.execute("""CREATE TRIGGER message_remove AFTER DELETE ON messages BEGIN
+                        INSERT INTO message_search(message_search,rowid,content)
+                        VALUES('delete',old.id,old.content); END""")
+                    db.execute("""CREATE TRIGGER message_edit AFTER UPDATE OF content ON messages BEGIN
+                        INSERT INTO message_search(message_search,rowid,content)
+                        VALUES('delete',old.id,old.content);
+                        INSERT INTO message_search(rowid,content) VALUES(new.id,new.content); END""")
+                    db.execute("INSERT INTO message_search(message_search) VALUES('rebuild')")
+
+    def save_progress(self,cid,run_id,snapshot,first=False):
+        with self.connect() as db:
+            if first:
+                db.execute("INSERT OR REPLACE INTO task_progress VALUES(?,?,?,?)",
+                           (cid,run_id,snapshot,now()))
+            elif not db.execute("UPDATE task_progress SET snapshot=?,updated=? WHERE cid=? AND run_id=?",
+                                (snapshot,now(),cid,run_id)).rowcount:
+                raise ValueError("A newer checklist replaced this one. No further tasks will run.")
+
+    def progress(self,cid):
+        with self.connect() as db:
+            row=db.execute("SELECT snapshot,updated FROM task_progress WHERE cid=?",(cid,)).fetchone()
+            return "Last saved checklist ("+row["updated"]+")\n"+row["snapshot"] if row else ""
+
+    def recent_requests(self, cid):
+        with self.connect() as db:
+            return [r[0] for r in db.execute(
+                "SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY id DESC LIMIT 6",
+                (cid,))]
+
+    def recall(self, cid, query, budget=6000):
+        """Prefer recent messages and approved facts. Retrieve older matches only in this chat."""
+        recent = self.build_context(cid, max_chars=budget * 3 // 4, recent_messages=8)
+        stop = set("the and this that which what when where how could would please with about your you was were for from have does".split())
+        words = list(dict.fromkeys(w for w in re.findall(r"\w{3,}", query.casefold())
+                                   if w not in stop))[:12]
+        if not words or not self.searchable:
+            return recent
+        match = " OR ".join('"' + w + '"' for w in words)
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT m.role, snippet(message_search,0,'','',' ... ',48) AS hit
+                FROM message_search JOIN messages m ON m.id=message_search.rowid
+                WHERE message_search MATCH ? AND m.conversation_id=?
+                AND m.id < (SELECT id FROM messages WHERE conversation_id=?
+                            ORDER BY id DESC LIMIT 1 OFFSET 7)
+                ORDER BY rank, m.id DESC LIMIT 4""", (match, cid, cid)).fetchall()
+        if not rows:
+            return recent
+        hits = "\n".join(f"{row['role']}: {row['hit'][:360]}" for row in rows)
+        return ("Older excerpts, for reference only:\n" + hits + "\n")[:budget-len(recent)] + recent
+
     def create_conversation(self, title="New conversation"):
         cid = str(uuid.uuid4())
         timestamp = now()
@@ -128,6 +206,12 @@ class MemoryManager:
         result["summary"] = dict(summary) if summary else None
         return result
 
+    def delete_conversation(self, cid):
+        with self.connect() as db:
+            db.execute("DELETE FROM memory_proposals WHERE source_conversation_id=?", (cid,))
+            if not db.execute("DELETE FROM conversations WHERE id=?", (cid,)).rowcount:
+                raise KeyError("Conversation not found")
+
     def add_message(self, cid, role, content):
         if role not in ("user", "assistant"):
             raise ValueError("Invalid message role")
@@ -148,8 +232,9 @@ class MemoryManager:
             """, (cid, role, content, timestamp))
 
             db.execute(
-                "UPDATE conversations SET updated_at=? WHERE id=?",
-                (timestamp, cid)
+                "UPDATE conversations SET updated_at=?, title=CASE WHEN title='New conversation' "
+                "AND ?='user' THEN ? ELSE title END WHERE id=?",
+                (timestamp, role, chat_title(content), cid)
             )
             return cursor.lastrowid
 
@@ -189,7 +274,7 @@ class MemoryManager:
             """, (cid, max(1, min(recent_messages, 100)))).fetchall()
 
         header = (
-            "You are LocalAI, a private local assistant.\n"
+            "You are Cedar, a private local assistant.\n"
             "Use the supplied context. If information is missing, say so.\n"
             "Permanent project facts below were explicitly approved by the user."
         )
@@ -223,7 +308,20 @@ class MemoryManager:
 
         fact_text = self._clip(fact_text, fact_budget, from_end=True)
         summary_text = self._clip(summary_text, summary_budget)
-        history_text = self._clip(history_text, history_budget, from_end=True)
+        # A long tool response must not push the question that prompted it out.
+        if len(history_text) > history_budget:
+            kept = []
+            left = history_budget
+            for index,line in enumerate(reversed(history)):
+                if left < 40:
+                    break
+                cap = min(left, max(96, history_budget // (2 if index == 0 else 3)))
+                if len(line) > cap:
+                    tail = cap // 3
+                    line = line[:cap-tail-5] + " ... " + line[-tail:]
+                kept.append(line)
+                left -= len(line)+1
+            history_text = "\n".join(reversed(kept))
 
         parts = [header]
         if fact_text:
@@ -271,17 +369,21 @@ class MemoryManager:
                     content=excluded.content,
                     updated_at=excluded.updated_at,
                     summarized_message_id=excluded.summarized_message_id
+                WHERE excluded.summarized_message_id >= summaries.summarized_message_id
             """, (cid, content.strip(), now(), summarized_message_id))
 
-    def summarize_if_needed(self, cid):
-        if not self.ollama:
+    def summarize_if_needed(self, cid, client=None):
+        client = client or self.ollama
+        if not client:
             return False
 
         with self.connect() as db:
             messages = db.execute("""
                 SELECT id, role, content FROM messages
-                WHERE conversation_id=? ORDER BY id
-            """, (cid,)).fetchall()
+                WHERE conversation_id=? AND id > COALESCE(
+                    (SELECT summarized_message_id FROM summaries WHERE conversation_id=?), 0)
+                ORDER BY id LIMIT 30
+            """, (cid, cid)).fetchall()
 
             previous = db.execute("""
                 SELECT content, summarized_message_id FROM summaries
@@ -302,7 +404,7 @@ class MemoryManager:
 
         previous_summary = previous["content"] if previous else ""
         transcript = "\n".join(
-            f'{m["role"]}: {m["content"][:3000]}' for m in old
+            f'{m["role"]}: {m["content"][:700]}' for m in old
         )
 
         prompt_parts = [
@@ -314,13 +416,13 @@ class MemoryManager:
 
         if previous_summary:
             prompt_parts.append(
-                "PREVIOUS SUMMARY:\n" + previous_summary
+                "PREVIOUS SUMMARY:\n" + previous_summary[:2400]
             )
 
         prompt_parts.append("NEW MESSAGES TO INCORPORATE:\n" + transcript)
         prompt = "\n\n".join(prompt_parts)
 
-        result = self.ollama.generate(prompt)
+        result = client.generate(prompt)
         summary = (
             result.get("response", "").strip()
             if isinstance(result, dict) else ""

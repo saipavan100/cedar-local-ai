@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from agents import desktop_automation as desktop
@@ -19,6 +21,12 @@ class FakeModel:
 
 def native(name, **args):
     return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+
+
+def planned(*calls):
+    return {"role": "assistant", "content": json.dumps([
+        {"name": name, "arguments": args} for name, args in calls
+    ])}
 
 
 def action_then(*replies):
@@ -60,12 +68,14 @@ def test_greeting_with_old_plan_stays_tool_free(queued):
 def test_stale_context_cannot_authorize_window_read(queued):
     context = ("RECENT CONVERSATION:\nUser: open Calculator, Notepad, Settings, Spotify\n"
                "Assistant: Plan (nothing was run):\n1. open Calculator")
-    model = FakeModel({"role": "assistant", "content": ACTION_SIGNAL}, native("list_windows"))
+    model = FakeModel({"role": "assistant", "content": ACTION_SIGNAL},
+                      native("list_windows"),
+                      {"role": "assistant", "content": "No windows are open."})
     run = run_agent(model, "I said hello why are you running and planning?", context=context)
     assert run["steps"] == []
     assert "didn't run or queue anything" in run["answer"]
     assert model.calls[0]["tools"] is None
-    assert model.calls[1]["tools"]
+    assert model.calls[1]["tools"] is None
     sent = model.calls[1]["messages"][1]["content"]
     assert sent.index("CURRENT REQUEST") < sent.index("HISTORICAL CONTEXT")
     assert "previous plan omitted" in sent
@@ -90,6 +100,91 @@ def test_native_tool_call_queues_and_stops(queued):
     assert queued == [("brave", "https://www.youtube.com/results?search_query=lofi+beats")]
     assert run["answer"].startswith("Queued")
     assert len(model.calls) == 2  # intent gate, then tool selection
+
+
+def test_direct_open_request_survives_intent_gate_false_negative(queued):
+    model = FakeModel(
+        {"role": "assistant", "content": "I can help with that."},
+        native("launch_app", app="Calculator"),
+    )
+    run = run_agent(model, "open calculator", mode="manual")
+
+    assert queued == [("calculator", None)]
+    assert run["steps"][0]["tool"] == "launch_app"
+    assert len(model.calls) == 2
+
+
+@pytest.mark.parametrize("browser", ["brave", "edge"])
+def test_informal_search_request_uses_explicit_browser(queued, browser):
+    model = FakeModel(
+        {"role": "assistant", "content": "I can help with that."},
+        native("search_web", query="manga", site="wikipedia", browser="chrome"),
+    )
+    run = run_agent(model, f"can u open {browser} search for mange", mode="manual")
+
+    assert queued == [(browser, "https://www.google.com/search?q=manga")]
+    assert run["steps"][0]["args"]["browser"] == browser
+    assert run["steps"][0]["args"]["site"] == "google"
+
+
+def test_explicit_action_replans_tool_call_from_intent_gate(queued):
+    proposed = native("search_web", query="mange", browser="chrome")
+    model = FakeModel(proposed, proposed)
+    run = run_agent(model, "can u open brave search for mange", mode="manual")
+
+    assert queued == [("brave", "https://www.google.com/search?q=mange")]
+    assert run["steps"][0]["tool"] == "search_web"
+
+
+def test_compound_request_queues_app_and_youtube(queued):
+    model = action_then(planned(
+        ("launch_app", {"app": "Calculator"}),
+        ("open_website", {"url": "https://www.youtube.com"}),
+    ))
+    run = run_agent(model, "open calculator and youtube", mode="manual")
+
+    assert queued == [
+        ("calculator", None),
+        ("chrome", "https://www.youtube.com"),
+    ]
+    assert [step["tool"] for step in run["steps"]] == ["launch_app", "open_website"]
+    assert all(step["result"]["status"] == "awaiting_approval" for step in run["steps"])
+
+
+def test_compound_request_handles_app_typo_and_youtube_play(queued):
+    model = action_then(planned(
+        ("launch_app", {"app": "Calculator"}),
+        ("launch_app", {"app": "Chrome"}),
+        ("search_web", {"query": "telugu songs", "site": "youtube", "browser": "chrome"}),
+    ))
+    request = (
+        "open calculaor and also open chrome and in chrome open youtube "
+        "and play telugu songs"
+    )
+    run = run_agent(model, request, mode="manual")
+
+    assert queued == [
+        ("calculator", None),
+        ("chrome", "https://www.youtube.com/results?search_query=telugu+songs"),
+    ]
+    assert [step["tool"] for step in run["steps"]] == ["launch_app", "search_web"]
+
+
+def test_model_plans_all_requested_actions_and_dedupes_browser_launch(queued):
+    request = "open calculator and chrome, then search YouTube for Telugu songs"
+    model = action_then(planned(
+        ("launch_app", {"app": "Calculator"}),
+        ("launch_app", {"app": "Chrome"}),
+        ("search_web", {"query": "Telugu songs", "site": "youtube", "browser": "chrome"}),
+    ))
+    run = run_agent(model, request, mode="manual")
+
+    assert queued == [
+        ("calculator", None),
+        ("chrome", "https://www.youtube.com/results?search_query=Telugu+songs"),
+    ]
+    assert [step["tool"] for step in run["steps"]] == ["launch_app", "search_web"]
+    assert "search_web" in model.calls[1]["messages"][0]["content"]
 
 
 def test_tool_call_written_as_text_with_wrapped_args(queued):

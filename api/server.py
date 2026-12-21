@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
@@ -7,17 +7,28 @@ import os
 import json
 import re
 import sys
+import logging
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.ollama_client import OllamaClient
+from api.runtime import select
+from agents import workflow, skill_notes, browser_tasks, browser_context, jobs, system_tools, terminal
+from uuid import UUID, uuid4
+import httpx
+from agents.tools import TOOLS
+
+Path(__file__).resolve().parents[1].joinpath("workspace").mkdir(exist_ok=True)
 from agents import approvals
 from agents.agent_loop import run_agent
 from agents.approvals import register_routes as register_approval_routes
 
-app = FastAPI(title="LocalAI Dashboard", version="0.1.0")
+app = FastAPI(title="Cedar", version="0.19.0")
 from api.local_auth import install_auth
 install_auth(app)
+from agents.voice import router as voice_router
+app.include_router(voice_router)
 # Dashboard frontend
 DASHBOARD_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -35,6 +46,49 @@ async def dashboard_alias():
     return RedirectResponse("/")
 
 ollama_client = OllamaClient()
+
+@app.get("/ready")
+def ready():
+    return {"service": "cedar", "version": app.version}
+
+
+class ModelChoice(BaseModel):
+    model: str
+
+
+@app.get("/settings/models")
+def models():
+    return select(ollama_client)[1]
+
+
+@app.post("/settings/models")
+def set_model(req: ModelChoice):
+    if not req.model.strip():
+        raise HTTPException(400, "Select a model.")
+    return select(ollama_client, req.model, save=True)[1]
+
+
+class SkillNote(BaseModel):
+    name: str
+    content: str
+
+
+@app.get("/settings/skills")
+def skills():
+    return {"skills": sorted(f.stem for f in skill_notes.ROOT.glob("*.md") if not f.is_symlink()),
+            "tools": sorted(TOOLS)}
+
+
+@app.post("/settings/skills")
+def add_skill(req: SkillNote):
+    try:
+        skill_notes.install_text(req.name, req.content)
+    except FileExistsError:
+        raise HTTPException(409, "A skill with that name already exists.")
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    return skills()
+
 
 # -- Health ------------------------------------------------------------
 
@@ -61,10 +115,9 @@ class GenerateResponse(BaseModel):
 @app.post("/generate", response_model=GenerateResponse)
 def generate(req: GenerateRequest):
     try:
-        if req.model:
-            client = OllamaClient(model=req.model)
-        else:
-            client = ollama_client
+        if req.stream:
+            raise HTTPException(400, "This endpoint returns complete responses only.")
+        client, _ = select(ollama_client, req.model)
 
         result = client.generate(req.prompt, stream=req.stream)
         return GenerateResponse(
@@ -72,6 +125,8 @@ def generate(req: GenerateRequest):
             model=client.model,
             done=result.get("done", True)
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -79,7 +134,14 @@ def generate(req: GenerateRequest):
 
 from memory.manager import MemoryManager
 
-memory_manager = MemoryManager(ollama_client=ollama_client)
+memory_manager = MemoryManager()
+
+
+def summarize(cid, client):
+    try:
+        memory_manager.summarize_if_needed(cid, client=client)
+    except Exception:
+        logging.getLogger(__name__).warning("Background summary unavailable", exc_info=True)
 
 
 class ConversationCreateRequest(BaseModel):
@@ -88,6 +150,10 @@ class ConversationCreateRequest(BaseModel):
 
 class ChatMessageRequest(BaseModel):
     content: str
+    browser: bool = False
+    shell: Optional[str] = None
+    folder: str = ""
+    request_id: Optional[UUID] = None
 
 
 class MemoryProposalRequest(BaseModel):
@@ -110,6 +176,16 @@ def list_conversations():
     return memory_manager.list_conversations()
 
 
+@app.delete("/conversations/{conversation_id}")
+def delete_conversation(conversation_id: str):
+    try:
+        memory_manager.delete_conversation(conversation_id)
+        browser_tasks.close(conversation_id)
+    except KeyError:
+        raise HTTPException(404, "Conversation not found")
+    return {"deleted": True}
+
+
 @app.get("/conversations/{conversation_id}")
 def get_conversation(conversation_id: str):
     result = memory_manager.get_conversation(conversation_id)
@@ -118,31 +194,163 @@ def get_conversation(conversation_id: str):
     return result
 
 
+@app.get("/conversations/{conversation_id}/requests/{request_id}")
+async def progress(conversation_id: str, request_id: UUID):
+    with jobs.lock:
+        job = jobs.running.get((conversation_id, request_id))
+        return {"progress":job.progress if job else None,"paths":job.paths if job else ()}
+
+
+@app.post("/conversations/{conversation_id}/requests/{request_id}/stop")
+async def stop(conversation_id: str, request_id: UUID):
+    key = (conversation_id, request_id)
+    with jobs.lock:
+        job = jobs.running.get(key)
+    jobs.cancel(key)
+    return {"requested":True, "paths":job.paths if job else ()}
+
+
+def run_checklist(cid,req,groups,history,mode):
+    client=None
+    first=True
+
+    def save(uid,snapshot):
+        nonlocal first
+        memory_manager.save_progress(cid,uid,snapshot,first)
+        first=False
+
+    def route(text,previous,progress):
+        nonlocal client
+        recent=(previous+history)[:6]
+        explicit=text.startswith("/run ")
+        control=terminal.control_request(text,recent)
+        if control:
+            return terminal.minikube_control(control,mode)
+        resolved=browser_context.resolve(text,recent)
+        browser=not explicit and browser_tasks.is_browser_turn(resolved)
+        probe=None if browser or explicit else terminal.diagnostic(text,recent)
+        if probe:
+            result=terminal.check(probe,text,mode)
+            result["verified"]=not re.search("unavailable|could not|failed|unverified",result["answer"],re.I)
+            return result
+        if not explicit and client is None:
+            client=select(ollama_client)[0]
+        if browser:
+            return browser_tasks.run_browser(cid,client,resolved,mode)
+        if explicit or req.shell or terminal.wants_terminal(text) or terminal.terminal_followup(text,recent):
+            return terminal.propose(client,text,req.shell or terminal.shell_hint(text) or "powershell",
+                                    req.folder,mode,history=recent)
+        term=system_tools.filename_request(text)
+        if term:
+            result=system_tools.find_files(term)
+            return {"answer":"\n".join([result["summary"],*result["paths"]]),
+                    "steps":[{"tool":"find_files","args":{"name":term},"result":result}]}
+        if req.browser and not terminal.local_request(text):
+            return browser_tasks.run_browser(cid,client,resolved,mode)
+        return run_agent(client,text,"Checklist for reference only. Never execute pending items.\n"+
+                         progress+"\n"+memory_manager.recall(cid,text)[:2400],mode=mode)
+    return workflow.run(groups,mode,route,save)
+
+
 @app.post("/conversations/{conversation_id}/messages")
-def send_conversation_message(conversation_id: str, req: ChatMessageRequest,
-                                    authorization: str = Header(default="")):
-    # Chat can trigger actions (immediately in Auto mode), so it needs the signed-in session.
+def send_conversation_message(conversation_id: str, req: ChatMessageRequest, background: BackgroundTasks,
+                              authorization: str = Header(default="")):
     approvals.authorize(authorization)
+    key = (conversation_id, req.request_id or uuid4())
     try:
-        # Build history before saving this message so the current request has one
-        # authoritative copy in the agent prompt.
-        context = memory_manager.build_context(conversation_id, max_chars=12000)
-        memory_manager.add_message(conversation_id, "user", req.content)
-        mode = approvals.get_mode()
-        run = run_agent(ollama_client, req.content, context, mode=mode)
+        token = jobs.start(key)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc))
+    try:
+        jobs.check()
+        history = memory_manager.recent_requests(conversation_id)
+        if re.fullmatch(r"(?:show (?:my |the )?)?(?:task status|last checklist|task progress)[?. ]*",req.content.strip(),re.I):
+            return {"response":memory_manager.progress(conversation_id) or "No saved checklist in this chat.",
+                    "model":"Cedar tasks","conversation_id":conversation_id,"steps":[],"mode":approvals.get_mode()}
+        try:
+            groups=workflow.parse(req.content)
+        except ValueError as exc:
+            raise HTTPException(400,str(exc))
+        if groups:
+            mode=approvals.get_mode()
+            client=None
+            is_terminal=False
+            memory_manager.add_message(conversation_id,"user",req.content)
+            run=run_checklist(conversation_id,req,groups,history,mode)
+        else:
+            explicit = req.content.startswith("/run ")
+            control = terminal.control_request(req.content,history)
+            browser_text = browser_context.resolve(req.content,history)
+            browser_intent = not explicit and browser_tasks.is_browser_turn(browser_text)
+            probe = None if explicit or browser_intent else terminal.diagnostic(req.content,history)
+            if not explicit and terminal.latest_followup(req.content,history):
+                probe = "docker"
+            is_terminal = explicit or bool(control) or (not browser_intent and (req.shell or terminal.wants_terminal(req.content) or terminal.terminal_followup(req.content,history)))
+            if probe:
+                memory_manager.add_message(conversation_id,"user",req.content)
+                mode = approvals.get_mode()
+                result = terminal.check(probe,req.content,mode)
+                jobs.check()
+                memory_manager.add_message(conversation_id,"assistant",result["answer"])
+                return {"response":result["answer"],"model":"Local CLI","conversation_id":conversation_id,
+                        "steps":[],"mode":mode}
+            term = None if browser_intent or is_terminal else system_tools.filename_request(req.content)
+            if term:
+                memory_manager.add_message(conversation_id, "user", req.content)
+                result = system_tools.find_files(term)
+                jobs.check()
+                answer = "\n".join([result["summary"], *result["paths"]])
+                memory_manager.add_message(conversation_id, "assistant", answer)
+                return {"response":answer,"model":"Windows file search","conversation_id":conversation_id,
+                        "steps":[{"tool":"find_files","args":{"name":term},"result":result}],
+                        "mode":approvals.get_mode()}
+            jobs.check("Checking local model")
+            client = None if explicit or control else select(ollama_client)[0]
+            jobs.check("Reading chat history")
+            context = memory_manager.recall(conversation_id, req.content)
+            memory_manager.add_message(conversation_id, "user", req.content)
+            mode = approvals.get_mode()
+            if is_terminal or browser_intent or (req.browser and not terminal.local_request(req.content)):
+                if control:
+                    run = terminal.minikube_control(control,mode)
+                elif is_terminal:
+                    try:
+                        run = terminal.propose(client,req.content,req.shell or terminal.shell_hint(req.content) or "powershell",req.folder,mode,history=history)
+                    except (ValueError,OSError) as error:
+                        run = terminal.response("No command ran. "+str(error))
+                else:
+                    run = browser_tasks.run_browser(conversation_id, client, browser_text, mode)
+            else:
+                run = run_agent(client, req.content, context, mode=mode)
+        for entry in run["steps"]:
+            action_id = entry["result"].get("action_id")
+            if action_id:
+                with approvals.LOCK:
+                    if action_id in approvals.PENDING:
+                        approvals.PENDING[action_id]["record"] = lambda answer: memory_manager.add_message(
+                            conversation_id, "assistant", answer)
+        jobs.check()
         answer = run["answer"] or "(The model returned no text.)"
         memory_manager.add_message(conversation_id, "assistant", answer)
-        try:
-            memory_manager.summarize_if_needed(conversation_id)
-        except Exception:
-            # A summarization failure must not discard a successful chat response.
-            pass
-        return {"response": answer, "model": ollama_client.model,
+        if client and not is_terminal:
+            background.add_task(summarize, conversation_id, client)
+        return {"response": answer, "model": "Cedar tasks" if groups else client.model if client else "Local terminal",
                 "conversation_id": conversation_id, "steps": run["steps"], "mode": mode}
+    except jobs.Stopped:
+        with approvals.LOCK:
+            for action in jobs.current.get().pending:
+                approvals.PENDING.pop(action, None)
+        return {"stopped":True, "response":"Stopped.", "steps":[]}
+    except httpx.TimeoutException:
+        raise HTTPException(504, "Ollama took too long. Try again or use a shorter request.")
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        jobs.finish(key, token)
 
 
 @app.post("/memory/proposals")
@@ -178,6 +386,26 @@ def decide_memory_proposal(proposal_id: int, req: MemoryDecisionRequest):
 def get_memory_facts():
     return memory_manager.list_facts()
 
+
+
+@app.delete("/memory/facts/{fact_id}")
+def forget_fact(fact_id: int):
+    with memory_manager.connect() as db:
+        if not db.execute("DELETE FROM memory_facts WHERE id=?", (fact_id,)).rowcount:
+            raise HTTPException(404, "Fact unavailable.")
+    return {"removed": True}
+
+
+@app.delete("/settings/skills/{name}")
+def uninstall_skill(name: str):
+    try:
+        path = skill_notes.destination(name)
+        if not path.is_file() or path.is_symlink():
+            raise HTTPException(404, "Skill unavailable.")
+        path.unlink()
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    return skills()
 
 
 @app.post("/conversations/{conversation_id}/memory/suggest")
@@ -231,7 +459,7 @@ Conversation messages:
 """
 
     try:
-        result = ollama_client.generate(prompt)
+        result = select(ollama_client)[0].generate(prompt)
         raw = result.get("response", "")
     except Exception as exc:
         raise HTTPException(

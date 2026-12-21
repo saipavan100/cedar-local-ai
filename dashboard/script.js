@@ -1,4 +1,94 @@
-﻿const promptBox = document.getElementById("prompt");
+const byId = id => document.getElementById(id);
+let ready = false;
+let webMode = false;
+let terminalMode = false;
+byId("terminalMode").onclick = () => {
+    const enabled = !terminalMode;
+    setWebMode(false);
+    terminalMode = enabled;
+    byId("terminalMode").setAttribute("aria-pressed",String(enabled));
+    byId("terminalOptions").hidden = !enabled;
+    if (enabled) {
+        byId("webHint").textContent = "Review commands before running. Keep credentials out of chat.";
+        byId("prompt").placeholder = "Describe a task or use /run git status";
+    }
+};
+function setWebMode(enabled) {
+    webMode = enabled;
+    terminalMode = false;
+    byId("terminalMode").setAttribute("aria-pressed","false");
+    byId("terminalOptions").hidden = true;
+    byId("webMode").setAttribute("aria-pressed",String(enabled));
+    byId("webHint").textContent = enabled ? "Separate window for this chat. Clicks and fills need review." : "Use Browser to interact with a page.";
+    byId("prompt").placeholder = enabled ? 'Search for "Python docs" and open the first result' : "Message Cedar";
+}
+byId("webMode").onclick = () => {setWebMode(!webMode); byId("prompt").focus();};
+const theme = byId("theme");
+function applyTheme(dark) {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    theme.textContent = dark ? "Light mode" : "Dark mode";
+}
+applyTheme(localStorage.getItem("cedarTheme") !== "light");
+theme.onclick = () => {
+    applyTheme(document.documentElement.dataset.theme !== "dark");
+    localStorage.setItem("cedarTheme", document.documentElement.dataset.theme);
+};
+const pendingDeletes = new Set();
+const deleting = new Set();
+let deleteTimer;
+let listRequest = 0;
+const filter = byId("filter");
+function filterChats() {
+    for (const row of conversationList.children)
+        row.hidden = !row.firstChild.textContent.toLowerCase().includes(filter.value.trim().toLowerCase());
+}
+filter.oninput = filterChats;
+function removeChat(item, row) {
+    if (busy && activeConversationId === item.id) return;
+    pendingDeletes.add(item.id);
+    row.remove();
+    if (activeConversationId === item.id) {
+        const draft = promptBox.value;
+        newChatButton.click();
+        promptBox.value = draft;
+    }
+    const count = pendingDeletes.size;
+    byId("undoText").textContent = count === 1 ? "Chat removed" : count + " chats removed";
+    byId("undoDelete").textContent = count === 1 ? "Undo" : "Undo all";
+    byId("undoBar").hidden = false;
+    clearTimeout(deleteTimer);
+    deleteTimer = setTimeout(commitDeletes, 6000);
+}
+
+byId("undoDelete").onclick = () => {
+    clearTimeout(deleteTimer);
+    pendingDeletes.clear();
+    byId("undoBar").hidden = true;
+    refreshConversationList().catch(error => showError(error.message));
+};
+
+async function commitDeletes() {
+    clearTimeout(deleteTimer);
+    if (!pendingDeletes.size) return;
+    const batch = [...pendingDeletes];
+    pendingDeletes.clear();
+    byId("undoBar").hidden = true;
+    const results = await Promise.allSettled(batch.map(async id => {
+        deleting.add(id);
+        try {
+            await apiRequest("/conversations/" + encodeURIComponent(id), {method:"DELETE", keepalive:true});
+        } finally {
+            deleting.delete(id);
+        }
+    }));
+    if (results.some(r => r.status === "rejected")) {
+        byId("notice").textContent = "Some chats could not be deleted. Check Recent chats.";
+        byId("notice").hidden = false;
+    }
+    await Promise.allSettled([refreshConversationList(), refreshMemoryPanel()]);
+}
+window.addEventListener("pagehide", commitDeletes);
+const promptBox = document.getElementById("prompt");
 const sendButton = document.getElementById("send");
 const messages = document.getElementById("messages");
 const welcome = document.getElementById("welcome");
@@ -23,7 +113,9 @@ function addMessage(role, content) {
     }
 
     const body = document.createElement("div");
-    body.textContent = content;
+    body.className = "message-content";
+    if (role === "assistant") renderAnswer(body,content);
+    else body.textContent = content;
     wrapper.appendChild(body);
     messages.appendChild(wrapper);
 
@@ -47,8 +139,9 @@ async function apiRequest(url, options = {}) {
     });
 
     if (!response.ok) {
-        const detail = await response.text();
-        throw new Error(`Server error ${response.status}: ${detail}`);
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 401 && !byId("login").open) byId("login").showModal();
+        throw new Error(data.detail || "Request failed");
     }
 
     return response.json();
@@ -57,10 +150,13 @@ async function apiRequest(url, options = {}) {
 async function refreshConversationList() {
     if (!conversationList) return;
 
+    const request = ++listRequest;
     const items = await apiRequest("/conversations");
+    if (request !== listRequest) return;
     conversationList.replaceChildren();
 
     for (const item of items) {
+        if (pendingDeletes.has(item.id) || deleting.has(item.id)) continue;
         const button = document.createElement("button");
         button.className = "conversation-item";
         button.textContent = item.title || "New conversation";
@@ -71,8 +167,18 @@ async function refreshConversationList() {
         );
 
         button.addEventListener("click", () => openConversation(item.id));
-        conversationList.appendChild(button);
+        const row = document.createElement("div");
+        row.className = "chat-row";
+        const remove = document.createElement("button");
+        remove.className = "delete";
+        remove.title = "Delete chat";
+        remove.setAttribute("aria-label", "Delete " + item.title);
+        remove.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
+        remove.onclick = () => removeChat(item, row);
+        row.append(button,remove);
+        conversationList.appendChild(row);
     }
+    filterChats();
 }
 
 async function createConversation() {
@@ -96,6 +202,9 @@ async function openConversation(id) {
             `/conversations/${encodeURIComponent(id)}`
         );
 
+        document.body.classList.remove("expanded");
+        setWebMode(false);
+        if (pendingDeletes.has(id) || deleting.has(id)) return;
         activeConversationId = conversation.id;
         updateMemoryControls();
         refreshMemoryPanel();
@@ -115,32 +224,110 @@ async function openConversation(id) {
     }
 }
 
+const stopButton = byId("stop");
+let activeJob;
+async function stopCurrent() {
+    const job = activeJob;
+    if (!job || job.stopping) return;
+    job.stopping = true;
+    stopButton.disabled = true;
+    job.element.textContent = "Stopping...";
+    if (!job.url) return;
+    try {
+        const stopped = await apiRequest(job.url + "/stop", {method:"POST"});
+        if (stopped.paths?.length) job.paths = stopped.paths;
+        job.controller.abort();
+    } catch (error) {
+        if (activeJob !== job) return;
+        job.stopping = false;
+        stopButton.disabled = false;
+        job.element.textContent = "Could not confirm Stop. Retry.";
+    }
+}
+stopButton.onclick = stopCurrent;
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && busy && !document.querySelector("dialog[open]")) stopCurrent();
+});
+
+function showStopped(job) {
+    if (job.paths?.length) {
+        renderFiles(job.element, "Stopped early. Partial results from this search.",job.paths);
+    } else {
+        job.element.textContent = "Stop requested. Actions already started may finish.";
+    }
+}
+
 async function sendMessage(text) {
     if (busy || !text.trim()) return;
+    if (!ready && !text.startsWith("/run ") && !/\b(?:pods?|nodes?|minikube|docker|cli tools|running|stopped|started|ready|status|(?:start|stop|restart) (?:it|that|this|cluster))\b/i.test(text) && (webMode || !/\bfiles?\b/i.test(text))) { byId("notice").hidden = false; return; }
 
+    closeModels();
     busy = true;
+    document.body.classList.add("sending");
+    window.crewEffect?.("send");
     promptBox.value = "";
     promptBox.style.height = "auto";
+    byId("terminalMode").disabled = true;
+    byId("webMode").disabled = true;
     sendButton.disabled = true;
+    byId("model").disabled = byId("modeSelect").disabled = true;
 
     addMessage("user", text);
     const responseElement = addMessage("assistant", "Thinking...");
     const roleLabel = responseElement.previousElementSibling;
+    const job = {id:Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join(""), element:responseElement, controller:new AbortController(),
+                 started:Date.now(), stopping:false, status:"Starting"};
+    activeJob = job;
+    responseElement.classList.add("working");
+    sendButton.hidden = true;
+    stopButton.hidden = false;
+    stopButton.disabled = false;
+    const timer = setInterval(async () => {
+        if (job.stopping || activeJob !== job) return;
+        const elapsed = Math.floor((Date.now()-job.started)/1000);
+        const timerLabel = job.status + "  (" + elapsed + "s)";
+        const current = responseElement.querySelector(".result-meta");
+        if (current) current.textContent = timerLabel;
+        else responseElement.textContent = timerLabel;
+        if (!job.url || job.polling) return;
+        job.polling = true;
+        try {
+            const state = await apiRequest(job.url);
+            if (activeJob !== job || job.stopping) return;
+            if (state.progress) job.status = state.progress;
+            if (state.paths?.length && state.paths.length !== job.paths?.length) {
+                job.paths = state.paths;
+                renderFiles(responseElement,job.status,job.paths);
+                responseElement.parentElement.scrollIntoView({block:"start"});
+            }
+        } catch { /* Keep the elapsed time if a progress poll fails. */ }
+        finally { job.polling=false; }
+    },1000);
 
     try {
         if (!activeConversationId) {
             await createConversation();
         }
 
+        if (job.stopping) { responseElement.textContent = "Stopped."; return; }
+        job.url = "/conversations/" + encodeURIComponent(activeConversationId) + "/requests/" + job.id;
         const data = await apiRequest(
             `/conversations/${encodeURIComponent(activeConversationId)}/messages`,
             {
                 method: "POST",
-                body: JSON.stringify({ content: text })
+                signal:job.controller.signal,
+                body: JSON.stringify({ content: text, browser: webMode, shell:terminalMode ? byId("shell").value : null, folder:terminalMode ? byId("workdir").value.trim() : "", request_id:job.id })
             }
         );
 
-        responseElement.textContent = data.response || "(Empty response)";
+        clearInterval(timer);
+        stopButton.hidden = true;
+        activeJob = null;
+        if (data.stopped) { showStopped(job); return; }
+        renderAnswer(responseElement,data.response || "(Empty response)");
+        responseElement.parentElement.scrollIntoView({block:"start"});
+        if (roleLabel) roleLabel.textContent = "Cedar  /  " + data.model;
+        if (data.steps?.some(step => step.tool === "browser")) setWebMode(true);
         if (window.cedarRenderSteps) window.cedarRenderSteps(responseElement.parentElement, data.steps);
         conversationTitle.textContent =
             conversationTitle.textContent === "New conversation"
@@ -149,13 +336,27 @@ async function sendMessage(text) {
 
         await refreshConversationList();
     } catch (error) {
-        if (roleLabel) roleLabel.textContent = "CONNECTION ERROR";
+        if (error.name === "AbortError") {
+            showStopped(job);
+            return;
+        }
+        if (roleLabel) roleLabel.textContent = "REQUEST ERROR";
         responseElement.textContent = error.message;
+        if (!promptBox.value) promptBox.value = text;
     } finally {
+        clearInterval(timer);
+        responseElement.classList.remove("working");
+        activeJob = null;
+        stopButton.hidden = true;
+        sendButton.hidden = false;
         busy = false;
+        document.body.classList.remove("sending");
         updateMemoryControls();
         refreshMemoryPanel();
+        byId("terminalMode").disabled = false;
+        byId("webMode").disabled = false;
         sendButton.disabled = false;
+        byId("model").disabled = byId("modeSelect").disabled = false;
         promptBox.focus();
     }
 }
@@ -177,7 +378,9 @@ promptBox.addEventListener("input", () => {
 newChatButton.addEventListener("click", () => {
     if (busy) return;
 
+    setWebMode(false);
     activeConversationId = null;
+    document.body.classList.remove("expanded");
     messages.replaceChildren();
     welcome.hidden = false;
     promptBox.value = "";
@@ -188,15 +391,11 @@ newChatButton.addEventListener("click", () => {
 
 document.querySelectorAll(".suggestion").forEach(button => {
     button.addEventListener("click", () => {
-        sendMessage(button.dataset.prompt);
+        promptBox.value = button.dataset.prompt;
+        promptBox.focus();
     });
 });
 
-refreshConversationList().catch(error => {
-    console.error("Could not load conversations:", error);
-});
-// Phase 2C: controlled memory UI
-// Model-generated content is always rendered using textContent.
 const suggestMemoriesButton = document.getElementById("suggestMemories");
 const memoryStatus = document.getElementById("memoryStatus");
 const pendingMemories = document.getElementById("pendingMemories");
@@ -241,6 +440,17 @@ function renderMemoryItem(item, isPending) {
 
         actions.append(approve, reject);
         card.appendChild(actions);
+    } else {
+        const forget = document.createElement("button");
+        forget.textContent = "Forget";
+        forget.onclick = async () => {
+            if (!confirm("Remove this saved fact? Existing chats and summaries will remain.")) return;
+            try {
+                await apiRequest("/memory/facts/" + item.id, {method:"DELETE"});
+                await refreshMemoryPanel();
+            } catch (e) { memoryStatus.textContent = e.message; }
+        };
+        card.appendChild(forget);
     }
 
     return card;
@@ -345,7 +555,6 @@ if (newChatButton) {
 }
 
 updateMemoryControls();
-refreshMemoryPanel();
 
 // Cedar approvals and mode (one queue for every action).
 // Model-generated text is always rendered with textContent.
@@ -358,7 +567,7 @@ refreshMemoryPanel();
 
     const MODE_TEXT = {
         manual: ["Manual mode", "Every action waits for your approval."],
-        auto: ["Auto mode", "Actions run immediately, without asking."],
+        auto: ["Auto mode", "App launches and searches can run immediately. Review writes, typing and system changes."],
         plan: ["Plan mode", "Cedar reads and plans; nothing is changed."]
     };
 
@@ -388,31 +597,102 @@ refreshMemoryPanel();
         document.body.dataset.mode = mode;
     }
 
+    function setApprovalState(id, state, message) {
+        const cards = document.querySelectorAll(".approval-card");
+        for (const card of cards) {
+            if (card.dataset.approvalId !== String(id)) continue;
+            card.dataset.approvalState = state;
+            const resultBox=card.querySelector(".approval-result");
+            if (/^https:\/\/easychair\.org\/publications\/paper\/[\w-]+$/m.test(message)) {
+                renderAnswer(resultBox,message);
+            } else resultBox.textContent = message;
+
+            if (state !== "pending" && state !== "deciding") {
+                const bubble = card.closest(".message");
+                const response = bubble && bubble.querySelector(".message-content");
+                if (response) {
+                    const waiting = `Waiting for your approval: ${card.dataset.approvalLabel}`;
+                    const status = state === "failed" ? "Action incomplete" : state === "done" ? "Approved and completed"
+                        : state === "rejected" ? "Approval rejected"
+                        : "No longer pending";
+                    response.textContent = response.textContent.replace(
+                        waiting, `${status}: ${card.dataset.approvalLabel}`
+                    );
+                }
+            }
+
+            const actions = card.querySelector(".approval-actions");
+            if (!actions) continue;
+            if (state === "pending" || state === "deciding") {
+                actions.querySelectorAll("button").forEach(button => {
+                    button.disabled = state === "deciding";
+                });
+            } else {
+                actions.remove();
+            }
+        }
+    }
+
     // One card used both in the chat and in the side panel.
-    function approvalCard(id, label, onDecided) {
+    function approvalCard(id, label, kind, onDecided) {
         const card = el("div", "memory-item approval-card");
+        card.dataset.approvalId = String(id);
+        card.dataset.approvalLabel = label;
+        card.dataset.approvalState = "pending";
         card.appendChild(el("div", "memory-content", label));
-        const result = el("div", "memory-category", "Waiting for your approval");
+        const result = el("div", "memory-category approval-result", "Waiting for your approval");
         card.appendChild(result);
 
-        const actions = el("div", "memory-actions");
+        const actions = el("div", "memory-actions approval-actions");
         const approve = el("button", "memory-action approve", "Approve");
         const reject = el("button", "memory-action reject", "Reject");
         actions.append(approve, reject);
         card.appendChild(actions);
-
         async function decide(decision) {
-            approve.disabled = reject.disabled = true;
+            if (card.dataset.approvalState !== "pending") return;
+            setApprovalState(id, "deciding", decision === "approve" ? "Approving..." : "Rejecting...");
+            const stop = el("button","reject","Stop");
+            let poll;
+            if (decision==="approve" && ["browser","terminal","workflow"].includes(kind)) {
+                poll=setInterval(async()=>{
+                    try {
+                        const state=await call("/approvals/"+encodeURIComponent(id)+"/progress");
+                        if(state.progress && card.dataset.approvalState==="deciding") result.textContent=state.progress;
+                    } catch { /* Keep the approval request active. */ }
+                },1200);
+                actions.appendChild(stop);
+                stop.onclick = async () => {
+                    await call("/approvals/" + encodeURIComponent(id) + "/stop",{method:"POST"});
+                    stop.disabled = true;
+                    stop.textContent = "Stopping";
+                };
+            }
             try {
                 const data = await call(`/approvals/${encodeURIComponent(id)}/${decision}`,
                                         {method: "POST", body: "{}"});
-                result.textContent = data.status === "rejected" ? "Rejected" : "Done";
-                actions.remove();
+                if(data.next_action?.action_id) {
+                    for(const previous of document.querySelectorAll("#messages .approval-card")){
+                        if(previous.dataset.approvalId===String(id)){
+                            previous.after(approvalCard(data.next_action.action_id,data.next_action.label,data.next_action.kind));
+                        }
+                    }
+                }
+                setApprovalState(id, data.status === "failed" ? "failed" : data.status === "rejected" ? "rejected" : "done",
+                                 data.status === "rejected" ? "Rejected" : (data.message || "Done"));
             } catch (error) {
-                result.textContent = error.message;
-                approve.disabled = reject.disabled = false;
-            }
-            refresh();
+                try {
+                    const current = await call("/approvals");
+                    const stillPending = current.items.some(item => String(item.id) === String(id));
+                    if (stillPending) {
+                        setApprovalState(id, "pending", "Decision failed: " + error.message);
+                    } else {
+                        setApprovalState(id, "closed", "Action could not be confirmed. " + error.message);
+                    }
+                } catch (_syncError) {
+                    setApprovalState(id, "pending", "Decision failed: " + error.message);
+                }
+            } finally { clearInterval(poll); }
+            await refresh();
             if (onDecided) onDecided();
         }
 
@@ -429,7 +709,18 @@ refreshMemoryPanel();
         }
         try {
             const data = await call("/approvals");
-            list.replaceChildren(...data.items.map(item => approvalCard(item.id, item.label)));
+            const pendingIds = new Set(data.items.map(item => String(item.id)));
+            document.querySelectorAll(".approval-card").forEach(card => {
+                if (card.dataset.approvalState === "pending" &&
+                    !pendingIds.has(card.dataset.approvalId)) {
+                    setApprovalState(card.dataset.approvalId, "closed",
+                                     "No longer pending (expired or already decided).");
+                }
+            });
+            if (!list.querySelector('[data-approval-state="deciding"]')) {
+                list.replaceChildren(...data.items.map(item => approvalCard(item.id, item.label, item.kind)));
+            }
+            byId("settings").textContent = data.items.length ? "Settings (" + data.items.length + ")" : "Settings";
             status.textContent = data.items.length
                 ? `${data.items.length} action(s) waiting.`
                 : "No pending actions.";
@@ -441,17 +732,18 @@ refreshMemoryPanel();
     // Called by sendMessage(): show what Cedar did, and approval buttons inline.
     window.cedarRenderSteps = function (bubble, steps) {
         if (!steps || !steps.length) return;
+        if (steps.length===1 && steps[0].tool==="find_files" && !steps[0].result.error) return;
         const box = el("div", "step-list");
         for (const step of steps) {
             const r = step.result || {};
             if (r.status === "awaiting_approval") {
-                box.appendChild(approvalCard(r.action_id, r.label));
+                box.appendChild(approvalCard(r.action_id, r.label, r.kind));
             } else {
-                const text = r.error ? `✗ ${step.tool}: ${r.error}`
-                    : r.status === "planned" ? `◇ ${r.message}`
-                    : r.status === "done" ? `✓ ${r.label}`
-                    : `✓ ${step.tool}`;
-                box.appendChild(el("div", "step-line", text));
+                const detail = el("details","step-line");
+                const title = r.error ? "Failed" : r.status === "planned" ? "Planned" : "Tool result";
+                detail.appendChild(el("summary","",title + " / " + step.tool.replaceAll("_"," ")));
+                detail.appendChild(el("pre","",JSON.stringify({arguments:step.args,result:r},null,2)));
+                box.appendChild(detail);
             }
         }
         bubble.appendChild(box);
@@ -461,7 +753,7 @@ refreshMemoryPanel();
     modeSelect.addEventListener("change", async () => {
         const wanted = modeSelect.value;
         if (wanted === "auto" && !confirm(
-            "Auto mode lets Cedar open apps, type into windows and write files " +
+            "Auto mode lets Cedar launch apps, open websites and search " +
             "WITHOUT asking you first.\n\nText it reads (emails, web pages) could " +
             "mislead the model. Use Auto only while you are watching.\n\nSwitch to Auto?")) {
             const current = await call("/settings/mode").catch(() => ({mode: "manual"}));
@@ -477,8 +769,203 @@ refreshMemoryPanel();
         }
     });
 
-    call("/settings/mode").then(data => showMode(data.mode)).catch(() => showMode("manual"));
+    window.addEventListener("cedar-authenticated", () =>
+        call("/settings/mode").then(data => showMode(data.mode)).catch(() => showMode("manual")));
     window.addEventListener("cedar-authenticated", refresh);
     (window.cedarAuthReady || Promise.resolve()).then(refresh);
     setInterval(refresh, 5000);
 })();
+
+const modelButton = byId("model");
+const modelOptions = byId("modelOptions");
+function modelLabel(tag) {
+    const [family, spec=""] = tag.split("/").pop().split(":");
+    const size = spec.match(/(?:^|[-_])(\d+(?:\.\d+)?[bm])(?=$|[-_])/i);
+    const name = family.replace(/([a-z])(\d)/gi,"$1 $2").replace(/[-_]+/g," ")
+        .replace(/\b[a-z]/g,letter=>letter.toUpperCase());
+    return [name || tag, size ? size[1].toUpperCase() : ""];
+}
+function closeModels(focus=false) {
+    modelOptions.hidden=true;
+    modelButton.setAttribute("aria-expanded","false");
+    if (focus) modelButton.focus();
+}
+function displayModels(data) {
+    const [name,size]=modelLabel(data.selected);
+    byId("modelName").textContent=name;
+    byId("modelSize").textContent=size;
+    byId("modelSize").hidden=!size;
+    modelButton.title=data.selected;
+    modelButton.setAttribute("aria-label","Change local model, "+data.selected);
+    modelOptions.replaceChildren(outputNode("div","model-heading","Installed models"));
+    for (const tag of data.models) {
+        const option=document.createElement("button");
+        option.type="button";
+        option.setAttribute("aria-pressed",String(tag===data.selected));
+        option.append(outputNode("b","",modelLabel(tag).join(" ").trim()),outputNode("small","",tag));
+        option.onclick=async()=>{
+            closeModels(true);
+            if (tag!==data.selected) {
+                await loadModels(tag);
+                if (!busy) modelButton.focus();
+            }
+        };
+        modelOptions.append(option);
+    }
+}
+modelButton.onclick=()=>{
+    if (!modelOptions.hidden) return closeModels(true);
+    if (!modelOptions.childElementCount) return loadModels();
+    modelOptions.hidden=false;
+    modelButton.setAttribute("aria-expanded","true");
+    const left=modelButton.getBoundingClientRect().left;
+    modelOptions.style.left=Math.max(10-left,Math.min(0,innerWidth-left-modelOptions.offsetWidth-10))+"px";
+    modelOptions.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+};
+modelButton.parentElement.addEventListener("keydown",event=>{
+    if(event.key==="Escape" && !modelOptions.hidden) {
+        event.preventDefault();closeModels(true);return;
+    }
+    if(!["ArrowUp","ArrowDown","Home","End"].includes(event.key)) return;
+    event.preventDefault();
+    if(modelOptions.hidden) return modelButton.click();
+    const all=[...modelOptions.querySelectorAll("button")];
+    const i=all.indexOf(document.activeElement);
+    const next=event.key==="Home"?0:event.key==="End"?all.length-1:i+(event.key==="ArrowUp"?-1:1);
+    all[(next+all.length)%all.length]?.focus();
+});
+for (const type of ["pointerdown","focusin"]) document.addEventListener(type,event=>{
+    if (!modelOptions.hidden && !modelButton.parentElement.contains(event.target)) closeModels();
+});
+window.addEventListener("resize",()=>closeModels());
+
+async function loadModels(model) {
+    if (busy) return;
+    const picker = byId("model");
+    const notice = byId("notice");
+    closeModels();
+    picker.disabled = true;
+    ready = false;
+    try {
+        const data = await apiRequest("/settings/models", model ?
+            {method:"POST", body:JSON.stringify({model})} : {});
+        displayModels(data);
+        byId("runtime").textContent = "Ollama connected";
+        byId("route").textContent = data.tools ? "Chat and tools" : "Chat only";
+        notice.hidden = data.tools;
+        notice.textContent = data.tools ? "" : "This model supports chat only. Choose a tool model to run actions.";
+        ready = true;
+    } catch (error) {
+        byId("runtime").textContent = "Model unavailable";
+        byId("route").textContent = "";
+        notice.hidden = false;
+        notice.textContent = error.message + " Open Chats to refresh models.";
+    } finally { picker.disabled = busy; }
+}
+
+function renderSkills(data) {
+    byId("tools").textContent = data.tools.join(", ");
+    byId("skills").replaceChildren(...data.skills.map(name => {
+        const button = document.createElement("button");
+        button.textContent = name;
+        button.onclick = () => {
+            promptBox.value = "/skill " + name + " " + promptBox.value;
+            byId("drawer").close();
+            promptBox.focus();
+        };
+        const row = document.createElement("div");
+        row.className = "row";
+        const remove = document.createElement("button");
+        remove.textContent = "Remove";
+        remove.onclick = async () => {
+            if (!confirm("Remove skill " + name + "?")) return;
+            try {
+                renderSkills(await apiRequest("/settings/skills/" + encodeURIComponent(name), {method:"DELETE"}));
+                byId("skillStatus").textContent = "Removed " + name;
+            } catch (e) { byId("skillStatus").textContent = e.message; }
+        };
+        row.append(button, remove);
+        return row;
+    }));
+}
+byId("install").onsubmit = async event => {
+    event.preventDefault();
+    const file = byId("file").files[0];
+    try {
+        if (!file || file.size > 8192 || !/\.md$/i.test(file.name)) throw Error("Choose a Markdown file up to 8 KB.");
+        const content = await file.text();
+        const name = byId("skillName").value;
+        renderSkills(await apiRequest("/settings/skills", {method:"POST",body:JSON.stringify({name,content})}));
+        byId("skillStatus").textContent = "Installed " + name;
+        byId("install").reset();
+    } catch (error) { byId("skillStatus").textContent = error.message; }
+};
+byId("settings").onclick = () => {
+    byId("drawer").showModal();
+    apiRequest("/settings/skills").then(renderSkills).catch(e => byId("skillStatus").textContent = e.message);
+};
+byId("close").onclick = () => byId("drawer").close();
+byId("refresh").onclick = () => loadModels();
+byId("toggleHistory").onclick = () => document.body.classList.toggle("expanded");
+byId("logout").onclick = async () => {
+    await apiRequest("/auth/logout", {method:"POST"});
+    location.reload();
+};
+byId("login").oncancel = e => e.preventDefault();
+byId("signin").onsubmit = async event => {
+    event.preventDefault();
+    try {
+        await apiRequest("/auth/login",{method:"POST",body:JSON.stringify({api_key:byId("key").value.trim()})});
+        location.reload();
+    } catch (e) { byId("loginError").textContent = e.message; }
+};
+apiRequest("/auth/status").then(data => {
+    if (!data.authenticated) return byId("login").showModal();
+    window.cedarAuthenticated = true;
+    window.dispatchEvent(new Event("cedar-authenticated"));
+    refreshConversationList().catch(e => showError(e.message));
+    refreshMemoryPanel();
+    loadModels();
+}).catch(e => showError(e.message));
+
+function renderTasks() {
+    const tasks = JSON.parse(localStorage.getItem("cedarTasks") || "[]");
+    byId("tasks").replaceChildren(...tasks.map((task, index) => {
+        const row = document.createElement("div");
+        row.className = "row";
+        const use = document.createElement("button");
+        use.textContent = task.name;
+        use.onclick = () => {
+            if (promptBox.value && !confirm("Replace the current draft?")) return;
+            promptBox.value = task.prompt;
+            promptBox.dispatchEvent(new Event("input"));
+            byId("drawer").close();
+            promptBox.focus();
+        };
+        const remove = document.createElement("button");
+        remove.textContent = "Remove";
+        remove.onclick = () => {
+            if (!confirm("Remove this saved task?")) return;
+            tasks.splice(index,1);
+            localStorage.setItem("cedarTasks",JSON.stringify(tasks));
+            renderTasks();
+        };
+        row.append(use,remove);
+        return row;
+    }));
+}
+byId("saveTask").onsubmit = event => {
+    event.preventDefault();
+    const tasks = JSON.parse(localStorage.getItem("cedarTasks") || "[]");
+    const name = byId("taskName").value.trim();
+    const prompt = byId("taskPrompt").value.trim();
+    if (!name || !prompt || tasks.some(t => t.name === name)) {
+        byId("taskStatus").textContent = "Enter a unique task name and a request.";
+        return;
+    }
+    localStorage.setItem("cedarTasks",JSON.stringify([...tasks,{name,prompt}]));
+    byId("saveTask").reset();
+    byId("taskStatus").textContent = "Saved";
+    renderTasks();
+};
+window.addEventListener("cedar-authenticated",renderTasks);
