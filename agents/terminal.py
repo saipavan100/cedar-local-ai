@@ -316,8 +316,56 @@ def windows_status(text):
             return kind,name
 
 
+def listener_port(text):
+    """Extract a single local TCP target, leaving compound or changing tasks to the planner."""
+    query = text.strip().lower().lstrip("-* ").strip()
+    if re.search(r"\b(?:how|example|explain|without|don't|not|never|udp|remote|kill|stop|free up|close|restart|open|and|then|or)\b|[;|&]", query):
+        return None
+    numbers = re.findall(r"\b[0-9]+\b", query)
+    if len(numbers) != 1 or not re.search(r"\b(?:port\s*:?\s*|localhost:)[0-9]+\b", query):
+        return None
+    if re.search(r"\b(?:using|uses|occupying|occupies|listens?|listening|bound|owner|owns|running|process|application|app|service)\b", query):
+        return int(numbers[0]) if len(numbers[0]) <= 5 else 0
+
+
+def listener_report(port):
+    import csv
+    if not port or not 1 <= port <= 65535:
+        raise ValueError("Choose a TCP port from 1 to 65535.")
+    system = Path(os.environ["SystemRoot"]) / "System32"
+
+    def read(name, *args):
+        code, out, err = run_process([str(system / name), *args], ROOT, timeout=12)
+        if code or err.strip():
+            raise ValueError(f"{name} could not verify the local processes.")
+        return out
+
+    jobs.check("Checking local TCP listeners")
+    rows = [line.split() for line in read("netstat.exe", "-ano").splitlines()]
+    tcp = [row for row in rows if len(row)==5 and row[0]=="TCP"]
+    if not tcp:
+        raise ValueError("No TCP data was visible. I can't verify this port.")
+    # Only listeners have an unspecified peer with port zero. Ignore outgoing connections.
+    owners = {row[4] for row in tcp if row[1].endswith(f":{port}")
+              and row[2] in {"0.0.0.0:0", "[::]:0"} and row[4].isdigit() and row[4] != "0"}
+    if not owners:
+        return f"I found no visible TCP listener on port {port}."
+    jobs.check("Matching process IDs to application names")
+    try:
+        rows = csv.reader(read("tasklist.exe", "/FO", "CSV", "/NH").splitlines())
+        names = {row[1]:row[0] for row in rows if len(row)>=2 and row[1] in owners}
+    except ValueError:
+        names = {}
+    return "\n".join(
+        f"{names[pid]} is listening on TCP port {port} (PID {pid})." if pid in names else
+        f"PID {pid} is listening on TCP port {port}. Its application name is unavailable."
+        for pid in sorted(owners, key=int))
+
+
 def diagnostic(text,history=()):
     t=text.lower().strip()
+    if listener_port(text) is not None:
+        return "listener"
     metric = r"(?:cpu|processor|ram|memory)"
     if re.fullmatch(
         r"(?:[-*•]\s*)?(?:(?:can|could|would) (?:u|you) )?(?:please )?"
@@ -350,6 +398,8 @@ def diagnostic(text,history=()):
 
 
 def inspect(kind,text):
+    if kind == "listener":
+        return listener_report(listener_port(text))
     if kind == "resources":
         from agents.system_tools import resource_report
         return resource_report()
@@ -424,7 +474,10 @@ def safe_pipeline(command):
     if not command.isascii() or not command.isprintable():
         return False
     source, *parts = [part.strip().lower() for part in command.split("|")]
-    if source not in {"get-netadapter","get-process","get-service","get-volume","get-psdrive"}:
+    pid_query = re.fullmatch(r"get-process +-id +[0-9]{1,10}", source)
+    tcp = re.fullmatch(r"get-nettcpconnection +-localport +([0-9]{1,5})(?: +-state +listen)?", source)
+    port_query = tcp and 1 <= int(tcp[1]) <= 65535
+    if not pid_query and not port_query and source not in {"get-netadapter","get-process","get-service","get-volume","get-psdrive"}:
         return False
     field = r"[a-z][a-z0-9_]{0,48}"
     fields = rf"{field}(?: *, *{field})*"

@@ -772,8 +772,8 @@ updateMemoryControls();
     modeSelect.addEventListener("change", async () => {
         const wanted = modeSelect.value;
         if (wanted === "auto" && !confirm(
-            "Auto mode lets Cedar launch apps, open websites and search " +
-            "WITHOUT asking you first.\n\nText it reads (emails, web pages) could " +
+            "Auto runs supported local checks, launches apps, opens websites and searches without asking. " +
+            "Other commands and system changes still need review.\n\nText it reads (emails, web pages) could " +
             "mislead the model. Use Auto only while you are watching.\n\nSwitch to Auto?")) {
             const current = await call("/settings/mode").catch(() => ({mode: "manual"}));
             showMode(current.mode);

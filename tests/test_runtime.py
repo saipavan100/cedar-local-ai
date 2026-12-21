@@ -310,3 +310,31 @@ def test_cpu_ram_usage(api, monkeypatch):
         assert data["response"] == "CPU usage 25%\nRAM usage 50%"
     assert terminal.diagnostic("Explain RAM usage") is None
     assert terminal.diagnostic("check CPU usage and open Chrome") is None
+
+
+@pytest.mark.parametrize("port", [8080, 3214])
+def test_listener_resolution(api, monkeypatch, port):
+    from agents import terminal
+    monkeypatch.setattr(approvals, "get_mode", lambda: "auto")
+    monkeypatch.setattr(approvals, "queue", lambda *a: pytest.fail("Unexpected approval"))
+    monkeypatch.setattr(server, "select", lambda *_: pytest.fail("Unexpected model call"))
+    def run(argv, cwd, timeout):
+        if argv[0].endswith("netstat.exe"):
+            return 0, (f"TCP 127.0.0.1:{port} 0.0.0.0:0 LISTENING 9360\n"
+                       f"TCP [::]:{port} [::]:0 LISTENING 9360\n"
+                       f"TCP 127.0.0.1:7777 127.0.0.1:{port} ESTABLISHED 22"), ""
+        assert argv[0].endswith("tasklist.exe")
+        return 0, '"example.exe","9360","Console"\n"wrong.exe","22","Console"', ""
+    monkeypatch.setattr(terminal, "run_process", run)
+    cid = api.post("/conversations", json={}).json()["id"]
+    q = f"- Find out which application is occupying port {port}."
+    result = api.post(f"/conversations/{cid}/messages", json={"content":q}).json()
+    assert result["response"] == f"example.exe is listening on TCP port {port} (PID 9360)."
+    assert terminal.listener_port("kill the process using port 8080") is None
+    assert terminal.listener_port("who owns port 8080 and 9000?") is None
+    assert terminal.safe_pipeline("Get-Process -Id 9360 | Select-Object ProcessName")
+    assert not terminal.safe_pipeline("Get-Process -Id 9360 | Stop-Process")
+    assert terminal.safe_pipeline("Get-NetTCPConnection -LocalPort 8080 | Select-Object OwningProcess")
+    assert not terminal.safe_pipeline("Get-NetTCPConnection -LocalPort 8080; whoami")
+    monkeypatch.setattr(terminal, "run_process", lambda *a, **kw: (0, "", ""))
+    assert "can't verify" in terminal.check("listener", q, "auto")["answer"]
