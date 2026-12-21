@@ -108,6 +108,8 @@ def is_browser_turn(text, enabled=False):
     if enabled:
         return True
     request = browser_context.resolve(text)
+    if request.lower() in ("pause video","resume video"):
+        return True
     if re.match(r"(?:stream|show|put on|pull up)\b.*\b(?:youtube|video|brave|chrome|edge)\b",request,re.I):
         return True
     if re.match(r"(?:find|search|open)\b",request,re.I) and re.search(r"\beasychair\b",request,re.I):
@@ -173,6 +175,8 @@ Use unknown for unsupported actions, credentials, transactions and messages."""
 
 def plan(text, client):
     text = browser_context.resolve(text)
+    if text.lower() in ("pause video","resume video"):
+        return [{"op":text.split()[0].lower()}], False
     if re.search(r"\b(?:don't|do not|never|don't ever)\b", text,re.I):
         raise ValueError("Please state just the browser action you want performed.")
     command = re.sub(r'"[^"]*"|https?://\S+', " ", text, flags=re.I)
@@ -246,6 +250,8 @@ def plan(text, client):
 
 def describe(task):
     op=task["op"]
+    if op in ("pause","resume"):
+        return op+" this chat's YouTube video"
     where = " and ".join(task.get("browsers",[]))
     if op=="paper":
         return "open the matching EasyChair paper" + (" in "+where if where else "")

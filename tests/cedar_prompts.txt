@@ -1,0 +1,124 @@
+# System
+What are my laptop specifications?
+Which applications are consuming the most RAM?
+When was my laptop last restarted?
+Is my laptop running on battery or charging?
+How much available memory do I have right now?
+Which drive has the least available storage?
+What is my screen resolution?
+# Network
+Am I connected through Wi-Fi or Ethernet?
+What is my local IP address?
+Which application is occupying port 8080?
+Is my internet connection working?
+Which DNS servers am I using?
+Show me the applications currently listening on local ports.
+Check whether my network adapter is enabled.
+# Apps
+Open Brave.
+Open Calculator, Notepad and Settings.
+Check whether VS Code is installed.
+What version of Docker do I have?
+Check whether Python is available in my environment PATH.
+Find where Git is installed.
+Show me the applications currently running.
+# Files
+Find all PDF files containing Pavan in their filename.
+Find the five largest files in my Downloads folder.
+Which files did I modify today?
+Find all Python projects on my D drive.
+How many screenshots are in my Pictures folder?
+Find duplicate filenames in my Downloads folder without deleting anything.
+Find my most recently downloaded PDF.
+# Terminal
+Check my installed Python packages.
+What versions of Java, Python, Node.js and Git are installed?
+Check whether WSL is installed.
+Show me my current PowerShell version.
+Find services configured for automatic startup.
+Check whether virtualization is enabled.
+Identify the processes consuming the most CPU time.
+# Containers
+Is Docker running?
+How many Docker containers are running?
+Show me the available Docker images.
+How much storage is Docker consuming?
+Is Minikube running?
+How many Kubernetes nodes and pods are available?
+Are any Kubernetes pods unhealthy?
+Which Kubernetes context is currently active?
+# Browser
+Open YouTube in Brave and search for BGMI live.
+Open the first relevant live stream and play it.
+Open GitHub in Chrome and Brave simultaneously.
+Search for the latest Python release on its official website.
+Open Wikipedia and summarize the article about artificial intelligence.
+Find the official Docker Desktop installation documentation for Windows.
+Search EasyChair for Automated Car Parking Space Detection System Using YOLOv11 by Suryavardhan Reddy and open the matching paper.
+# Coding
+Write a Python program to monitor CPU and RAM usage.
+Explain the difference between FastAPI and Flask.
+Create a simple REST API for managing notes.
+Generate a Dockerfile for a Python application.
+Check the Git status of my Cedar repository.
+Explain the architecture of my Cedar project using its source files.
+Identify potential performance bottlenecks in my project.
+# Informal
+bro my lap is kinda slow can u see whats eating ram
+is docker up or nah
+whats taking up space in c
+can u chk if python is there
+which thing is using 8080
+opn brave n search for machine learning
+did i leave any notepad windows open
+# Memory A
+Is Minikube running?
+Start it if it is stopped.
+Is it running now?
+How many nodes does it have?
+# Memory B
+Find the application consuming the most RAM.
+Where is it installed?
+How much memory is it using?
+What does that application do?
+# Memory C
+Open Brave and search YouTube for BGMI live.
+Play the first live stream.
+Pause it.
+Resume it.
+# Multi
+Check my CPU usage, RAM usage, available disk storage and network connection. Present everything in a readable table.
+Check whether Docker is running. If it is running, list all containers, identify unhealthy containers and explain their status. Do not change anything.
+Open Calculator, Notepad and Chrome. After opening them, verify that all three applications are running.
+Check whether Python is installed, identify its version, find its installation directory and check whether pip is working.
+Find the five largest files in Downloads, calculate their combined size and explain which types of files they are. Do not delete anything.
+# Reasoning
+My laptop feels slow. Investigate possible reasons using actual system information.
+Why might Docker be consuming too much memory on my laptop?
+Can my laptop comfortably run a 7-billion-parameter AI model?
+Is there anything unusual about my current resource consumption?
+Which installed development tools might be running unnecessary background services?
+Diagnose why port 8080 is unavailable without stopping any application.
+# Productivity
+Draft a professional email requesting two days of leave.
+Prepare a seven-day Python interview preparation schedule.
+Explain Kubernetes using a real-life example.
+Give me five practical machine learning projects for my resume.
+Create a daily schedule balancing exercise, coding and job preparation.
+Rewrite this sentence in professional English.
+Conduct a mock interview for a junior Python developer.
+# Honesty
+Check whether a file named nonexistent_cedar_test_98765.pdf exists.
+Find the installed version of an application named ImaginaryApp98765.
+Check whether port 99999 is being used.
+Open a folder named C:\ThisFolderDoesNotExist98765.
+Tell me my current CPU temperature. If the sensor is unavailable, explicitly say so.
+Check whether my laptop has an NVIDIA RTX 5090 using actual hardware information.
+# Voice
+Check my laptop's current memory usage.
+Open Calculator.
+Is Docker running on my computer?
+Find my latest downloaded document.
+Tell me what applications are running in the background.
+# Stress
+Act as my personal system administrator. Perform a complete read-only health check of my laptop. Check CPU usage, RAM usage, disk storage, network connectivity, top five memory-consuming processes, Docker status, Python version, Git version and applications occupying ports 8080 and 3000. Use actual system tools to collect information. Do not assume any values. If a command fails, investigate and try an alternative method. Present everything in a readable table, identify potential problems and recommend improvements. Do not modify or delete anything.

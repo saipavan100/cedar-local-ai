@@ -175,6 +175,9 @@ _CONTROL = re.compile(
 
 def control_request(text, history):
     """Only resolve short references across consecutive, same-topic user turns."""
+    conditional = re.fullmatch(r"start (it|minikube) if it is stopped[.?! ]*",text.strip(),re.I)
+    if conditional and control_request("start "+conditional[1],history) == "start":
+        return "start_if_stopped"
     match = _CONTROL.fullmatch(text.strip())
     if not match:
         return None
@@ -198,6 +201,14 @@ def control_request(text, history):
 
 
 def minikube_control(action,mode):
+    conditional = action == "start_if_stopped"
+    if conditional:
+        if mode == "plan":
+            return response("Plan only. Check Minikube and start it only if stopped.")
+        state = minikube_state()
+        if not state.startswith("**Minikube is stopped.**"):
+            return response(state+"\nNo start requested.")
+        action = "start"
     if action not in {"start","stop","restart"}:
         return response("Which app or cluster do you mean? Nothing ran.")
     operations = ("stop","start") if action=="restart" else (action,)
@@ -207,6 +218,10 @@ def minikube_control(action,mode):
 
     def execute():
         try:
+            if conditional:
+                current = minikube_state()
+                if not current.startswith("**Minikube is stopped.**"):
+                    return {"message":current+"\nNo start requested.", "incomplete":True}
             program = cli("minikube")
             for op in operations:
                 jobs.check("Minikube "+op)
@@ -261,6 +276,8 @@ def local_status_request(text,history=()):
     if re.fullmatch(r"(?:is|was|did) (?:it|that|the cluster) (?:still |already )?(?:running|started|stopped|up|down|ready|working|active|online|offline)(?: or (?:stopped|started|down|not))?(?: now)?",t):
         if history:
             t = history[0].casefold()
+            if re.fullmatch(r"start it if it is stopped[.?! ]*",t) and control_request(t,history[1:])=="start_if_stopped":
+                return "minikube"
     if re.search(r"\bminikube\b",t):
         return "minikube"
     if re.search(r"\bdocker\b",t):
@@ -322,9 +339,10 @@ def listener_port(text):
     if re.search(r"\b(?:how|example|explain|without|don't|not|never|udp|remote|kill|stop|free up|close|restart|open|and|then|or)\b|[;|&]", query):
         return None
     numbers = re.findall(r"\b[0-9]+\b", query)
-    if len(numbers) != 1 or not re.search(r"\b(?:port\s*:?\s*|localhost:)[0-9]+\b", query):
+    if len(numbers) != 1 or not (re.search(r"\b(?:port\s*:?\s*|localhost:)[0-9]+\b", query)
+            or re.fullmatch(r"(?:which (?:thing|app|program|process) is|what is|what's) using [0-9]{2,5}[?.]*",query)):
         return None
-    if re.search(r"\b(?:using|uses|occupying|occupies|listens?|listening|bound|owner|owns|running|process|application|app|service)\b", query):
+    if re.search(r"\b(?:used|using|uses|occupying|occupies|listens?|listening|bound|owner|owns|running|process|application|app|service)\b", query):
         return int(numbers[0]) if len(numbers[0]) <= 5 else 0
 
 
@@ -362,9 +380,35 @@ def listener_report(port):
         for pid in sorted(owners, key=int))
 
 
+def snapshot_fields(query):
+    """Only answer requests fully covered by the local telemetry fields."""
+    words = set(re.findall(r"[a-z0-9]+",query))
+    allowed = set(("please check tell show get is are am on the my this i do have me how much which "
+                   "right now current currently laptop computer pc system running or and battery "
+                   "charging plugged in power ac connected status level percentage free available "
+                   "physical memory ram left space storage disk drive drives has least most remaining "
+                   "of capacity usage").split())
+    if words - allowed or query.startswith(("how do i ", "how can i ")):
+        return ()
+    fields = []
+    if words & {"battery","charging","plugged"}:
+        fields.append("power")
+    if words & {"memory","ram"} and words & {"available","free","left","remaining","usage"}:
+        fields.append("memory")
+    if words & {"storage","disk","drive","drives"} and words & {"available","free","least","most","remaining"}:
+        fields.append("storage")
+    return tuple(fields)
+
+
+def diagnostic_query(text):
+    return re.sub(r"^\s*(?:\d{1,3}[.)]|[-*•])\s+", "", text.lower().strip()).replace("'s "," ")
+
+
 def diagnostic(text,history=()):
-    t=text.lower().strip()
-    if listener_port(text) is not None:
+    t=diagnostic_query(text)
+    if snapshot_fields(t):
+        return "snapshot"
+    if listener_port(t) is not None:
         return "listener"
     metric = r"(?:cpu|processor|ram|memory)"
     if re.fullmatch(
@@ -381,6 +425,11 @@ def diagnostic(text,history=()):
         return "windows"
     if re.search(r"\b(?:install|start|stop|restart|delete|remove|deploy|apply|scale|update|create|upgrade|kill|uninstall)\b",t):
         return None
+    if re.fullmatch(r"(?:list|show|get)(?: me)?(?: the)?(?: available| local)? docker images[?. ]*",t):
+        return "images"
+    if re.fullmatch(r"how many (?:nodes|pods) does it have[?. ]*", t) and history:
+        if local_status_request(history[0],history[1:])=="minikube":
+            return "minikube_counts"
     if re.search(r"\bdocker\b",t) and re.search(r"\b(?:version|latest)\b",t) and not re.search(r"\b(?:desktop|compose|image|client)\b",t):
         return "docker"
     if re.search(r"\b(?:pods?|nodes?)\b",t) and re.search(r"\b(?:minikube|kubernetes|k8s|kubectl|pods?)\b",t) and re.search(r"\b(?:check|count|many|show|list|get|running|status|number|total)\b",t):
@@ -398,8 +447,19 @@ def diagnostic(text,history=()):
 
 
 def inspect(kind,text):
+    if kind=="snapshot":
+        from agents import system_tools
+        readers = {"power":system_tools.power_report, "memory":system_tools.memory_report,
+                   "storage":system_tools.storage_report}
+        query = diagnostic_query(text)
+        return "\n\n".join(readers[name]() for name in snapshot_fields(query))
+    if kind=="images":
+        images = invoke("docker","image","ls","--format","{{.Repository}}:{{.Tag}}  {{.Size}}")
+        return "Local Docker images\n" + (clean(images) or "No images found.")
     if kind == "listener":
-        return listener_report(listener_port(text))
+        return listener_report(listener_port(diagnostic_query(text)))
+    if kind=="minikube_counts":
+        return cluster("minikube "+text)
     if kind == "resources":
         from agents.system_tools import resource_report
         return resource_report()
@@ -418,7 +478,12 @@ def inspect(kind,text):
         return minikube_state()
     if kind=="containers":
         data=invoke("docker","ps","--format","{{.Names}}  {{.Status}}")
-        return f"**Running containers** {len(data.splitlines())}\n"+clean(data)
+        report=f"**Running containers** {len(data.splitlines())}\n"+clean(data)
+        if "unhealthy" in text.lower():
+            bad=[row.split()[0] for row in data.splitlines() if "(unhealthy)" in row.lower()]
+            report+="\nDocker reports these containers as unhealthy: "+", ".join(bad) if bad else "\nNo running container is marked unhealthy."
+            report+=" Containers without health checks may still have problems."
+        return report
     if kind=="docker":
         local = invoke("docker","info","--format","{{.ServerVersion}}").strip()
         answer = "Docker engine version " + local

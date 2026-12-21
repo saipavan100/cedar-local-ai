@@ -5,6 +5,25 @@ from agents.browser_agent import BrowserAgent
 PROMPT = "try opening brave and play the video of mrwhosetheboss video on why internet is dead"
 
 
+@pytest.mark.parametrize("verb",["pause","resume"])
+def test_video_followup(verb,monkeypatch):
+    from unittest.mock import Mock
+    from agents.browser_context import resolve
+    text = resolve(verb+" it.",["Play the first live stream."])
+    assert web.is_browser_turn(text)
+    tasks, _ = web.plan(text,None)
+    agent = BrowserAgent(headless=True)
+    monkeypatch.setattr(agent,"_check_url",lambda url: url)
+    agent.page = Mock(url="https://www.youtube.com/watch?v=abcdefghijk")
+    agent.page.is_closed.return_value = False
+    video = agent.page.locator.return_value.first
+    video.evaluate.side_effect = [None, True]
+    assert verb in agent.execute(tasks[0])["message"].lower()
+    agent.page.url="https://example.com/"
+    with pytest.raises(ValueError):
+        agent.execute(tasks[0])
+
+
 @pytest.mark.parametrize("text,engine", [
     (PROMPT, "brave"),
     ("could u please launch chrome then watch why internet is dead by mrwhosetheboss", "chrome"),

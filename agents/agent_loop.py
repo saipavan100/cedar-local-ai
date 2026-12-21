@@ -654,6 +654,7 @@ brave and query Hyderabad weather. Only the last user message requests actions."
                 elif step["tool"] == "system_info":
                     lines = [result["windows"], result["cpu"],
                              f'Logical processors   {result["logical_processors"]}']
+                    lines.extend(result[k] for k in ("memory","power") if result.get(k))
                     for drive, disk in result["fixed_drives"].items():
                         space = (f'{disk["free_GiB"]} of {disk["total_GiB"]} GiB free'
                                  if isinstance(disk, dict) else "unavailable")

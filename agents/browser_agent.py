@@ -274,6 +274,21 @@ class BrowserAgent:
         if task.get("browser") and task["browser"] != self.engine:
             raise ValueError("This chat uses " + self.engine + ". Start a new search to change browsers.")
         self._check_url(page.url)
+        if op in ("pause","resume"):
+            if not media.watch_url(page.url):
+                raise ValueError("Open a YouTube video in this chat first.")
+            player = page.locator("#movie_player video.html5-main-video").first
+            player.wait_for(state="visible", timeout=4000)
+            if op == "pause":
+                player.evaluate("v => v.pause()")
+                verified = player.evaluate("v => v.paused")
+            else:
+                player.evaluate("v => { v.play().catch(() => {}); }")
+                page.wait_for_timeout(500)
+                verified = player.evaluate("v => !v.paused && !v.ended && v.readyState >= 2")
+            if not verified:
+                raise ValueError("Playback state could not be verified.")
+            return {"message":"Video paused." if op=="pause" else "Playback resumed."}
         if op == "play_result":
             return media.play(self, task)
         if op == "paper":

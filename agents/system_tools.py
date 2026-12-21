@@ -33,6 +33,40 @@ def _cpu_times():
     return idle.value, kernel.value + user.value
 
 
+class PowerStatus(ctypes.Structure):
+    _fields_ = [(k, ctypes.c_ubyte) for k in ("ac","flags","percent","saver")] + [
+        ("remaining",ctypes.c_uint32), ("full",ctypes.c_uint32)]
+
+
+def power_report():
+    status = PowerStatus()
+    if os.name != "nt" or not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+        return "Battery and charging status unavailable."
+    if status.flags != 255 and status.flags & 128:
+        return "Windows reports no system battery."
+    level = f" Battery level is {status.percent}%." if status.percent <= 100 else ""
+    if status.ac == 0:
+        return "Your laptop is running on battery power." + level
+    if status.ac != 1:
+        return "Power source unavailable." + level
+    if status.flags == 255:
+        return "External power is connected. Charging status unavailable." + level
+    return ("Your laptop is plugged in and charging." if status.flags & 8 else
+            "Your laptop is plugged in but the battery is not charging.") + level
+
+
+def memory_report():
+    memory = MemoryStatus()
+    memory.length = ctypes.sizeof(memory)
+    if (os.name == "nt" and ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory))
+            and memory.total and memory.available <= memory.total):
+        used = memory.total - memory.available
+        return (f"Available RAM   {memory.available / 2**30:.1f} GiB\n"
+                f"RAM usage   {100 * used / memory.total:.1f}% "
+                f"({used / 2**30:.1f} of {memory.total / 2**30:.1f} GiB used)")
+    return "RAM unavailable"
+
+
 def resource_report():
     cpu, ram = "CPU unavailable", "RAM unavailable"
     if os.name != "nt":
@@ -46,15 +80,23 @@ def resource_report():
             cpu = f"CPU usage   {100 * (1 - (end_idle - idle) / elapsed):.1f}% (1-second sample)"
     except OSError:
         pass
-    memory = MemoryStatus()
-    memory.length = ctypes.sizeof(memory)
-    if (ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory))
-            and memory.total and memory.available <= memory.total):
-        used = memory.total - memory.available
-        ram = (f"RAM usage   {100 * used / memory.total:.1f}% "
-               f"({used / 2**30:.1f} of {memory.total / 2**30:.1f} GiB used)\n"
-               f"Available RAM   {memory.available / 2**30:.1f} GiB")
-    return cpu + "\n" + ram
+    return cpu + "\n" + memory_report()
+
+
+def storage_report():
+    disks, missing = [], []
+    for drive in local_drives():
+        try:
+            disks.append((shutil.disk_usage(drive).free, str(drive)))
+        except OSError:
+            missing.append(str(drive))
+    if not disks:
+        return "Fixed drive storage unavailable."
+    lines = ["Available space on fixed drives, least to most"]
+    lines.extend(f"{path}   {free/2**30:.2f} GiB free" for free,path in sorted(disks))
+    if missing:
+        lines.append("Unavailable drives   " + ", ".join(missing))
+    return "\n".join(lines)
 
 
 def system_info():
@@ -67,6 +109,7 @@ def system_info():
         except OSError:
             disks[str(drive)] = "unavailable"
     return {"windows": platform.platform(), "cpu": platform.processor(),
+            "memory": memory_report(), "power": power_report(),
             "logical_processors": os.cpu_count(), "fixed_drives": disks,
             "commands": {key: shutil.which(key) for key in ("docker", "git", "winget", "python")}}
 

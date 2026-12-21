@@ -6,6 +6,13 @@ from agents import media
 
 def resolve(text, history=()):
     t = " ".join(media.normalize(text).split()).strip(" .?!")
+    if re.fullmatch(r"(pause|resume) it",t,re.I):
+        for old in history[:3]:
+            if re.fullmatch(r"(pause|resume) it[.!? ]*",old,re.I):
+                continue
+            if re.search(r"\b(youtube|yt|video|live stream)\b",old,re.I):
+                return t.split()[0].lower()+" video"
+            break
     if re.search(r"\b(?:never|don't|do not|don\u2019t|instead of)\b", t, re.I):
         return text.replace("\u2019","'")
     t = re.sub(r"^use playwright(?: mcp)? to ", "", t, flags=re.I)

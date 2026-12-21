@@ -304,10 +304,11 @@ def test_cpu_ram_usage(api, monkeypatch):
     monkeypatch.setattr(approvals, "get_mode", lambda: "manual")
     monkeypatch.setattr(server, "select", lambda *_: pytest.fail("Unexpected model call"))
     monkeypatch.setattr(system_tools, "resource_report", lambda: "CPU usage 25%\nRAM usage 50%")
+    monkeypatch.setattr(system_tools, "memory_report", lambda: "RAM usage 50%")
     cid = api.post("/conversations", json={}).json()["id"]
     for prompt in ["- Check my CPU and RAM usage.", "show me memory usage", "CPU load"]:
         data = api.post(f"/conversations/{cid}/messages", json={"content": prompt}).json()
-        assert data["response"] == "CPU usage 25%\nRAM usage 50%"
+        assert data["response"] == ("RAM usage 50%" if "memory" in prompt else "CPU usage 25%\nRAM usage 50%")
     assert terminal.diagnostic("Explain RAM usage") is None
     assert terminal.diagnostic("check CPU usage and open Chrome") is None
 
@@ -338,3 +339,88 @@ def test_listener_resolution(api, monkeypatch, port):
     assert not terminal.safe_pipeline("Get-NetTCPConnection -LocalPort 8080; whoami")
     monkeypatch.setattr(terminal, "run_process", lambda *a, **kw: (0, "", ""))
     assert "can't verify" in terminal.check("listener", q, "auto")["answer"]
+
+
+def test_prompt_routing_matrix(api, monkeypatch):
+    """Run all prompts through the API. Boundaries are spies, never execute actions."""
+    from pathlib import Path
+    from agents import terminal, workflow
+    calls = []
+
+    def mark(name):
+        def call(*args, **kwargs):
+            calls.append(name if name != "probe" else args[0])
+            return {"answer":"fixture", "steps":[], "verified":True}
+        return call
+
+    def files(*args, **kwargs):
+        calls.append("files")
+        return {"summary":"fixture","paths":[]}
+
+    monkeypatch.setattr(approvals, "get_mode", lambda:"auto")
+    monkeypatch.setattr(server, "summarize", lambda *a:None)
+    monkeypatch.setattr(server, "run_agent", mark("model"))
+    monkeypatch.setattr(server.system_tools, "find_files", files)
+    monkeypatch.setattr(server.browser_tasks, "run_browser", mark("browser"))
+    monkeypatch.setattr(terminal, "check", mark("probe"))
+    monkeypatch.setattr(terminal, "propose", mark("terminal"))
+    monkeypatch.setattr(terminal, "minikube_control", mark("control"))
+    monkeypatch.setattr(workflow, "_resolve", lambda names:[])
+    monkeypatch.setattr(workflow, "launch", mark("apps"))
+    results = {}
+    for line in Path(__file__).with_name("cedar_prompts.txt").read_text(encoding="utf8").splitlines():
+        if line.startswith("# "):
+            group = line[2:]
+            cid = api.post("/conversations",json={}).json()["id"]
+            index = 0
+            continue
+        index += 1
+        calls.clear()
+        reply = api.post(f"/conversations/{cid}/messages", json={"content":line,"browser":group=="Browser"})
+        assert reply.status_code == 200, (line,reply.text)
+        key = f"{group}.{index}"
+        results[key] = "+".join(calls)
+        print(key, results[key])
+    assert len(results)==106
+    expected = {
+        "System": "model model model snapshot snapshot snapshot model",
+        "Network": "model model listener model model model model",
+        "Apps": "model apps model docker terminal terminal model",
+        "Files": "model model model model model model model",
+        "Terminal": "terminal terminal terminal model model model model",
+        "Containers": "docker containers images model minikube cluster model model",
+        "Browser": "browser browser browser browser browser browser browser",
+        "Coding": "model model model model terminal model model",
+        "Informal": "model docker model model listener model model",
+        "Memory A": "minikube control minikube minikube_counts",
+        "Memory B": "model model model model",
+        "Memory C": "browser browser browser browser",
+        "Multi": "model containers model terminal model",
+        "Reasoning": "model model model model terminal model",
+        "Productivity": "model model model model model model model",
+        "Honesty": "model model listener model model model",
+        "Voice": "snapshot model docker model model",
+        "Stress": "terminal",
+    }
+    assert results == {f"{name}.{i}":route for name, routes in expected.items()
+                       for i,route in enumerate(routes.split(),1)}
+
+
+def test_numbered_windows_questions(api, monkeypatch):
+    from agents import system_tools
+    monkeypatch.setattr(server, "select", lambda *_:pytest.fail("unexpected model fallback"))
+    monkeypatch.setattr(approvals, "get_mode", lambda:"auto")
+    monkeypatch.setattr(system_tools,"power_report",lambda:"Plugged in but not charging")
+    monkeypatch.setattr(system_tools,"memory_report",lambda:"Available RAM   6.2 GiB")
+    monkeypatch.setattr(system_tools,"local_drives",lambda:["D:", "C:"])
+    from types import SimpleNamespace
+    original = system_tools.shutil.disk_usage
+    monkeypatch.setattr(system_tools.shutil,"disk_usage",lambda p: SimpleNamespace(free={"D:":900,"C:":100}[p]*2**30)
+                        if p in ("C:","D:") else original(p))
+    cid = api.post("/conversations",json={}).json()["id"]
+    def ask(text):
+        return api.post(f"/conversations/{cid}/messages",json={"content":text}).json()["response"]
+    assert "not charging" in ask("Is my laptop running on battery or charging?")
+    assert "6.2 GiB" in ask("5. How much available memory do I have right now?")
+    report=ask("6. Which drive has the least available storage?")
+    assert report.index("C:") < report.index("D:")

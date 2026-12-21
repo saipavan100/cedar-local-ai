@@ -63,6 +63,36 @@ def test_local_followup():
     assert terminal.wants_terminal("is nginx running on my laptop")
 
 
+def test_conditional_minikube_rechecks_before_start(monkeypatch):
+    states = iter(["**Minikube is stopped.**","**Minikube is running.**"])
+    monkeypatch.setattr(terminal,"minikube_state",lambda: next(states))
+    monkeypatch.setattr(terminal,"run_process",lambda *a: pytest.fail("already running"))
+    callbacks = []
+    def queue(kind,label,fn):
+        callbacks.append(fn)
+        return {"message":"review"}
+    monkeypatch.setattr(terminal.approvals,"queue",queue)
+    terminal.minikube_control("start_if_stopped","manual")
+    assert "No start requested" in callbacks[0]()["message"]
+
+
+@pytest.mark.parametrize("ac,flags,expected", [
+    (1,8,"and charging"),(1,1,"not charging"),(0,1,"on battery power"),
+    (1,255,"Charging status unavailable"),(1,128,"no system battery"),
+    (255,255,"Power source unavailable")])
+def test_power_states(monkeypatch,ac,flags,expected):
+    from agents import system_tools as system
+    if system.os.name != "nt":
+        pytest.skip("Windows power API")
+    def read(ptr):
+        status = ptr._obj
+        status.ac, status.flags, status.percent = ac, flags, 255
+        return 1
+    monkeypatch.setattr(system.ctypes.windll.kernel32,"GetSystemPowerStatus",read)
+    result = system.power_report()
+    assert expected in result and "255%" not in result
+
+
 def test_profile_states(monkeypatch):
     monkeypatch.setattr(terminal,"cli",lambda app:app)
     proc=Mock(return_value=(7,'{"Host":"Stopped","APIServer":"Stopped"}',""))
