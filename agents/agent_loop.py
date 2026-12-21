@@ -614,7 +614,13 @@ brave and query Hyderabad weather. Only the last user message requests actions."
                 elif step["tool"] == "find_files":
                     reports.append("\n".join([result["summary"], *result["paths"]]))
                 elif step["tool"] == "system_info":
-                    reports.append(json.dumps(result, indent=2))
+                    lines = [result["windows"], result["cpu"],
+                             f'Logical processors   {result["logical_processors"]}']
+                    for drive, disk in result["fixed_drives"].items():
+                        space = (f'{disk["free_GiB"]} of {disk["total_GiB"]} GiB free'
+                                 if isinstance(disk, dict) else "unavailable")
+                        lines.append(f"{drive}   {space}")
+                    reports.append("\n".join(lines))
                 else:
                     names = [f["name"] for f in result.get("files",[]) if isinstance(f,dict) and "name" in f]
                     reports.append("Only the selected Cedar workspace folder was listed. No subfolders or other drives were searched.\n" +

@@ -297,3 +297,16 @@ def test_checklist_api(api,monkeypatch,tmp_path):
     api.post("/approvals/"+reply["next_action"]["action_id"]+"/reject").raise_for_status()
     assert "Rejected" in send("task status")["response"]
     assert start.call_count==4
+
+
+def test_cpu_ram_usage(api, monkeypatch):
+    from agents import system_tools, terminal
+    monkeypatch.setattr(approvals, "get_mode", lambda: "manual")
+    monkeypatch.setattr(server, "select", lambda *_: pytest.fail("Unexpected model call"))
+    monkeypatch.setattr(system_tools, "resource_report", lambda: "CPU usage 25%\nRAM usage 50%")
+    cid = api.post("/conversations", json={}).json()["id"]
+    for prompt in ["- Check my CPU and RAM usage.", "show me memory usage", "CPU load"]:
+        data = api.post(f"/conversations/{cid}/messages", json={"content": prompt}).json()
+        assert data["response"] == "CPU usage 25%\nRAM usage 50%"
+    assert terminal.diagnostic("Explain RAM usage") is None
+    assert terminal.diagnostic("check CPU usage and open Chrome") is None

@@ -18,6 +18,45 @@ def local_drives():
             if mask & (1 << i) and kernel.GetDriveTypeW(f"{chr(65+i)}:\\") == 3]
 
 
+class MemoryStatus(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32),
+                ("total", ctypes.c_uint64), ("available", ctypes.c_uint64),
+                ("remaining", ctypes.c_uint64 * 5)]
+
+
+def _cpu_times():
+    idle, kernel, user = (ctypes.c_uint64() for _ in range(3))
+    if not ctypes.windll.kernel32.GetSystemTimes(
+            ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        raise ctypes.WinError()
+    # Windows includes idle time in the kernel counter.
+    return idle.value, kernel.value + user.value
+
+
+def resource_report():
+    cpu, ram = "CPU unavailable", "RAM unavailable"
+    if os.name != "nt":
+        return cpu + "\n" + ram
+    try:
+        idle, total = _cpu_times()
+        time.sleep(1)
+        end_idle, end_total = _cpu_times()
+        elapsed = end_total - total
+        if elapsed > 0 and 0 <= end_idle - idle <= elapsed:
+            cpu = f"CPU usage   {100 * (1 - (end_idle - idle) / elapsed):.1f}% (1-second sample)"
+    except OSError:
+        pass
+    memory = MemoryStatus()
+    memory.length = ctypes.sizeof(memory)
+    if (ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory))
+            and memory.total and memory.available <= memory.total):
+        used = memory.total - memory.available
+        ram = (f"RAM usage   {100 * used / memory.total:.1f}% "
+               f"({used / 2**30:.1f} of {memory.total / 2**30:.1f} GiB used)\n"
+               f"Available RAM   {memory.available / 2**30:.1f} GiB")
+    return cpu + "\n" + ram
+
+
 def system_info():
     disks = {}
     for drive in local_drives():

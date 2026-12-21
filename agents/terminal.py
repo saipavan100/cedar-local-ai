@@ -318,6 +318,15 @@ def windows_status(text):
 
 def diagnostic(text,history=()):
     t=text.lower().strip()
+    metric = r"(?:cpu|processor|ram|memory)"
+    if re.fullmatch(
+        r"(?:[-*•]\s*)?(?:(?:can|could|would) (?:u|you) )?(?:please )?"
+        r"(?:(?:check|show|tell me|what(?:'s| is| are)|get|monitor) (?:me )?)?"
+        r"(?:(?:my|the|current|live|system|pc|laptop) )*"
+        rf"{metric}(?: (?:usage|load|utilization))?(?:\s*(?:and|&|,|/)\s*{metric})?"
+        r"(?: (?:usage|load|utilization|used|stats))?(?: (?:now|right now))?[?.! ]*", t
+    ) and re.search(r"usage|load|utilization|used|stats", t):
+        return "resources"
     if re.match(r"^(?:how (?:to|do i|can i)|explain|what does|teach|why)\b",t):
         return None
     if windows_status(text):
@@ -341,6 +350,9 @@ def diagnostic(text,history=()):
 
 
 def inspect(kind,text):
+    if kind == "resources":
+        from agents.system_tools import resource_report
+        return resource_report()
     if kind=="windows":
         what,name=windows_status(text)
         if what=="service":
