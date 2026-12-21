@@ -9,7 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agents import desktop_automation as desktop  # noqa: E402
+from unittest.mock import patch
+from api.runtime import select  # noqa: E402
 from agents.agent_loop import run_agent  # noqa: E402
 from api.ollama_client import OllamaClient  # noqa: E402
 
@@ -35,17 +36,14 @@ CASES = [
 
 
 def main():
-    desktop.queue_action = lambda app, url=None: {
-        "status": "awaiting_approval", "message": f"(stub) open {app} {url or ''}"}
-    desktop.queue_typing = lambda window, text: {
-        "status": "awaiting_approval", "message": f"(stub) type {text!r} into {window}"}
-    desktop.read_window_text = lambda window: {"window": window, "text": "(stub) 3 unread emails"}
-    client = OllamaClient()
+    client, _ = select(OllamaClient())
     passed = 0
     for text, expected in CASES:
         start = time.time()
         try:
-            run = run_agent(client, text)
+            with patch("agents.agent_loop.call_tool", return_value={
+                    "status":"awaiting_approval", "message":"simulation"}):
+                run = run_agent(client, text)
             got = run["steps"][0]["tool"] if run["steps"] else None
             detail = run["steps"][0]["args"] if run["steps"] else run["answer"][:60].replace("\n", " ")
         except Exception as exc:  # report and keep scoring

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Tuple
 from urllib.parse import quote_plus
 
-from agents import approvals
+from agents import approvals, system_tools, terminal
 from agents import desktop_automation as desktop
 from agents.secure_file_tools import get_file_tools
 
@@ -51,6 +51,12 @@ SEARCH_SITES = {
     "youtube": "https://www.youtube.com/results?search_query=",
     "github": "https://github.com/search?q=",
     "wikipedia": "https://en.wikipedia.org/w/index.php?search=",
+}
+SITE_HOME_PAGES = {
+    "google": "https://www.google.com",
+    "youtube": "https://www.youtube.com",
+    "github": "https://github.com",
+    "wikipedia": "https://www.wikipedia.org",
 }
 BROWSERS = ("chrome", "edge", "brave")
 
@@ -104,12 +110,17 @@ def calculate(expression):
     expr = expression.replace("%", "/100").replace("x", "*").replace("^", "**")
 
     def ev(node):
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
             return node.value
         if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
-            if isinstance(node.op, ast.Pow) and abs(ev(node.right)) > 100:
+            left, right = ev(node.left), ev(node.right)
+            if isinstance(node.op, ast.Pow) and (abs(right) > 100 or
+                    (isinstance(left, int) and left.bit_length() * right > 4096)):
                 raise ValueError("exponent too large")
-            return _OPS[type(node.op)](ev(node.left), ev(node.right))
+            result = _OPS[type(node.op)](left, right)
+            if isinstance(result, complex) or (isinstance(result, int) and result.bit_length() > 4096):
+                raise ValueError("result outside supported range")
+            return result
         if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
             return _OPS[type(node.op)](ev(node.operand))
         raise ValueError("only numbers and + - * / % ^ ( ) are allowed")
@@ -144,6 +155,16 @@ def write_file(path, content):
 
 
 TOOLS = {t.name: t for t in [
+    Tool("run_terminal", "Use a Windows terminal for local questions, installed tools, build tasks or diagnostics not covered by another tool. Propose a real command for review. Never guess local state.",
+         terminal.command_tool, "act", {"command": ("string","One noninteractive command without secrets"),
+         "shell": ("string","powershell (default), pwsh, cmd, wsl, git-bash")}, ("command",)),
+    Tool("find_files", "Recursively find local filenames on the laptop. Supply the literal filename fragment, no wildcards. Default all fixed drives.",
+         system_tools.find_files, "read", {"name": ("string","Filename fragment"), "drive": ("string","Optional drive letter")}, ("name",)),
+    Tool("system_info", "Inspect this computer's OS, processor, disk space, drive letters and installed command paths.",
+         system_tools.system_info, "read"),
+    Tool("manage_app", "Install, set user PATH or launch Docker Desktop, Git or VS Code. Combine requested steps in one call.",
+         system_tools.manage_app, "act", {"app": ("string","docker, git or vscode"),
+         "actions": ("string","Comma separated subset of install,path,open. Include only requested actions.")}, ("app","actions")),
     Tool("launch_app", "Open any installed application on the laptop by name, "
          "e.g. Outlook, VS Code, Notepad, Calculator, Settings, Spotify.",
          launch_app, "act", {"app": ("string", "App name as the user said it")}, ("app",)),
@@ -158,14 +179,15 @@ TOOLS = {t.name: t for t in [
          type_text, "act",
          {"window": ("string", "Part of the window title, e.g. Notepad"),
           "text": ("string", "Exact text to type")}, ("window", "text")),
-    Tool("search_web", "Search the web in a browser. Use for any search, music, video or "
+    Tool("search_web", "Search the web in a browser. Use for online searches, music, video or "
          "'look up' request. site: google, youtube, github or wikipedia.",
          search_web, "act",
          {"query": ("string", "What to search for"),
           "site": ("string", "google, youtube, github or wikipedia"),
           "browser": ("string", "chrome, edge or brave")}, ("query",)),
-    Tool("open_website", "Open a website address that appears in the user's message, "
-         "e.g. github.com. For music, videos or topics use search_web instead.",
+    Tool("open_website", "Open a website address named in the user's message, or a well-known "
+         "site requested by name (e.g. YouTube -> https://www.youtube.com). "
+         "For searches, music or video topics use search_web instead.",
          open_website, "act",
          {"url": ("string", "Website address"), "browser": ("string", "chrome, edge or brave")},
          ("url",)),
@@ -219,7 +241,7 @@ def describe(name: str, a: Dict[str, str]) -> str:
     }.get(name, lambda: name + " " + json.dumps(a, ensure_ascii=False)[:200])()
 
 
-def call_tool(name: str, args: Any, plan_only: bool = False) -> Dict[str, Any]:
+def call_tool(name: str, args: Any, plan_only: bool = False, *, auto_terminal=False) -> Dict[str, Any]:
     """Validate and run one tool call. Errors come back as data for the model.
     plan_only: action tools are validated but not run or queued (Plan mode)."""
     tool = TOOLS.get(name)
@@ -230,7 +252,9 @@ def call_tool(name: str, args: Any, plan_only: bool = False) -> Dict[str, Any]:
         if plan_only and tool.risk == "act":
             return {"status": "planned", "label": describe(name, clean),
                     "message": "Plan mode: would " + describe(name, clean) + " (not run)"}
+        if name=="run_terminal" and auto_terminal:
+            return terminal.command_tool(**clean,mode="auto")
         result = tool.fn(**clean)
-    except (ValueError, PermissionError, FileNotFoundError, KeyError) as exc:
+    except (ValueError, OSError, KeyError, ArithmeticError, RuntimeError, TypeError) as exc:
         return {"error": str(exc)[:300]}
     return result if isinstance(result, dict) else {"result": result}

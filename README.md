@@ -1,74 +1,70 @@
-﻿# Cedar â€” personal local AI assistant
+# Cedar for Windows
 
-Cedar runs a local LLM (via Ollama) on this laptop and wraps it with tools so it
-can act on the computer â€” open apps, browse, work with files â€” with every action
-gated by your approval. Fully offline model, services bound to `127.0.0.1` only.
+A Windows assistant powered by local Ollama chat models. The dashboard can answer questions, launch programs, search the web in a selected browser, inspect windows, type text, calculate and work with files in the workspace.
 
-**Goal:** an agent that understands free-form requests and picks the right tool
-itself (no hard-coded phrases), similar to how Claude Code operates a machine.
+## Install
 
-## Run it
+Use Windows 11, Python 3.12, the Windows .NET Framework C# compiler, Chrome or Edge, and a per-user install of [Ollama](https://ollama.com/). For guided browser tools, see the [browser guide](docs/USER_GUIDE.md#browser-automation). Node.js and Playwright MCP are optional for the MCP path. Use a trusted local checkout. While reviewing this branch, clone it into a **new** folder.
 
-| What | How |
-|---|---|
-| Start (Ollama + API, opens dashboard) | `.\Start-Cedar.ps1` |
-| Dashboard | http://127.0.0.1:8080/ (also `/dashboard`) |
-| API docs | http://127.0.0.1:8080/docs |
-| Health | `.\health-check.ps1` |
-| Stop | `.\stop-local-ai.ps1` |
-| Auto-start on sign-in, unlock, wake | `.\scripts\Register-CedarTask.ps1` (once) |
-| Tests | `.\.venv\Scripts\python.exe -m pytest -q tests` |
-
-Startup log: `data\startup.log`. API logs: `data\server.out.log`, `data\server.err.log`.
-Dashboard login uses the key in `data\api_auth_key.txt`.
-
-## Layout
-
-```
-api/server.py            FastAPI app: dashboard, chat, memory, /generate, /health
-api/ollama_client.py     Ollama wrapper (refuses non-local hosts)
-api/local_auth.py        Cookie login for the dashboard; protects action routes
-memory/manager.py        SQLite chats, rolling summaries, user-approved facts (data/memory.db)
-skills/                  SKILL.md reference notes (not sent to the model right now)
-agents/secure_file_tools.py    Read/write inside workspace/, writes need approval
-agents/desktop_automation.py   App launch, window read/type; actions need approval
-agents/tools.py                Tool registry the model chooses from
-agents/agent_loop.py           Model -> tool -> result loop used by chat
-agents/browser_automation.py   Playwright browser queue (not wired to a tool yet)
-agents/browser_agent.py        Playwright runner with URL safety guard
-tools/security.py        Audit log + command allowlist helpers
-dashboard/               Single-page UI
-config.json              Model, workspace, security settings (the only config file)
+```powershell
+git clone --branch feature/cedar-local-first https://github.com/saipavan100/cedar-local-ai.git CedarReview
+cd CedarReview
+python --version
+ollama list
 ```
 
-Not tracked by git: `data/` (keys, chats, audit logs), `logs/`, `workspace/`,
-`archive/` (old phase backups and reports), `vendor/`.
+With Ollama running, use PowerShell in the project folder to install the recommended model and build Cedar.
 
-## Model
+    .\Install-Cedar.ps1 -WithRecommendedModel
 
-`qwen2.5-coder:3b-instruct-q4_k_m` (3.1B, Q4_K_M, 1.8 GB), CPU-only on
-i5-1135G7 / 20 GB RAM. Short reply â‰ˆ 1.3 s; ~70-word reply â‰ˆ 12 s.
+This installs Python packages in .venv and requests Qwen3 4B Instruct 2507 Q4_K_M, about 2.5 GB. If you already have a local Ollama chat model, omit the switch. Downloading packages and models requires internet access. Setup builds the Windows desktop application. Double-click Cedar.exe to start it. Closing its main window stops the private server and model. No startup task is required.
 
-## Current limits (roadmap)
+If Cedar asks for a key or opens in a different browser, see [Sign in and troubleshoot access](docs/USER_GUIDE.md#sign-in).
 
-- The model picks tools itself: `agents/tools.py` (registry) + `agents/agent_loop.py`
-  (loop via Ollama native tool calling, with a fallback for calls written as JSON text).
-  Score it on real requests: `.venv\Scripts\python.exe scripts\eval_agent.py`
-  (16/16 with the 3B model on 2026-12-13).
-- Tools: launch_app (any Start-menu app, e.g. Outlook, by name or close typo), list_windows,
-  read_window (visible text of any window via UI Automation), type_text, search_web,
-  open_website (chrome/edge/brave), list_files, read_file, write_file.
-  Launches, typing and file writes wait for dashboard approval; reads run directly.
-- Outlook: the installed one is the new Outlook (Store app, no COM), so mail is read
-  from its window with read_window; it must be open and signed in.
-- How to use Cedar: see docs/USER_GUIDE.md.
-- Next ideas: click buttons by name, read web pages (Playwright queue exists),
-  scheduled tasks/automations.
+For guided browsing, turn on **Browser** above the message box. See [Browser automation](docs/USER_GUIDE.md#browser-automation) for examples, privacy and limits.
 
-## Security
+Select the model from the top bar. Refresh models after installing a new one. The saved selection overrides the default model in config.json. If that model disappears Cedar tries the configured default and other installed chat models. Local models that lack reported tool support run in chat-only mode. Chat quality, speed, context limits and tool accuracy depend on your model. Model downloads are managed in Ollama.
 
-- API and Ollama listen on `127.0.0.1` only.
-- File access confined to `workspace/`; writes, app launches and browser tasks
-  need an approval from the logged-in dashboard.
-- Browser guard blocks local/private hosts, embedded credentials, login/bank/checkout pages.
-- Audit logs in `data/*.jsonl` and `logs/audit.log`.
+## A first workflow
+
+Start in **Manual** and try this request.
+
+> Could you open both Calculator and Notepad at once? Then check Docker version.
+
+Read the proposed steps. Approve the launches only if those are the intended applications. If a launch cannot be verified, check the window and the step status before retrying. Docker checks depend on your local installation. An unavailable Docker daemon does not establish that no containers exist.
+
+For work in a repository, choose **Terminal**, confirm the working folder and try `/run git status --short`. Review the proposed command and its output. For web research, use **Browser** and ask for a public page. A results page alone does not verify a publication or video. Complete any human verification yourself.
+
+## Voice
+
+Select **Dictate**, speak a short phrase in English, and check the draft before sending. Dictation never sends a message by itself. **Read reply** speaks up to the first 600 characters of the most recent assistant response. **Stop voice** cancels audio. These controls use Windows desktop speech components on demand. No Freefall installation, Gemini key or continuous listening service is required. If speech is unavailable, check Windows microphone access, installed desktop recognizers and voices. Typed chat remains available.
+
+## Controls
+
+| Mode | Expected behavior |
+| --- | --- |
+| Manual | Review proposed changes. Read-only tools can run. |
+| Plan | Preview actions. Reads may still occur. |
+| Auto | Allows selected launches, searches and diagnostic checks. Review workspace writes, typing, arbitrary terminal commands and managed system changes. |
+
+Use **Stop** during a request. Cancellation cannot undo work that has already completed. Public websites and desktop tools can transmit data outside your computer. Review [security and privacy](SECURITY.md) before granting access.
+
+## Documentation
+
+- [Architecture, diagrams and troubleshooting](docs/ARCHITECTURE.md)
+- [Sign-in, examples and daily operation](docs/USER_GUIDE.md)
+- [Hardware, model settings and evaluation](docs/PERFORMANCE.md)
+- [Release notes and limitations](CHANGELOG.md)
+- [Contributing and testing](CONTRIBUTING.md)
+
+## Data
+
+Keep data, workspace and skills/local private. Data includes chat history, saved facts, summaries, login material, mode and audit records. Back up these directories before upgrades. Do not expose the local service to the network. Browser searches and apps may send data outside this machine. Signing out invalidates other dashboard sessions too.
+
+## Development
+
+    .\.venv\Scripts\python.exe -m pytest -q tests
+    .\.venv\Scripts\python.exe scripts\eval_agent.py
+
+The first command runs offline tests. The second needs Ollama and stubs tool execution.
+The dashboard is served from dashboard. Model selection lives in api/runtime.py, tool definitions in agents/tools.py and retrieval in memory/manager.py.

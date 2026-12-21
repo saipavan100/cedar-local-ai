@@ -156,3 +156,13 @@ def test_approval_requires_boolean(tmp_path):
     with pytest.raises(ValueError):
         m.decide_proposal(pid, "yes")
     assert m.list_facts() == []
+
+def test_long_output_preserves_prior_target(tmp_path):
+    m=manager(tmp_path)
+    cid=m.create_conversation()["id"]
+    m.add_message(cid,"user","Check service Spooler")
+    m.add_message(cid,"assistant","Spooler stopped\n"+"x"*12000+"\nEnd of output")
+    context=m.recall(cid,"start it",1800)
+    assert len(context)<=1800
+    assert "User: Check service Spooler" in context
+    assert "Spooler stopped" in context and "End of output" in context

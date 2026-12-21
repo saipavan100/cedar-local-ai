@@ -1,0 +1,69 @@
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from agents import agent_loop as loop, skill_notes
+from api import local_auth
+
+
+class Model:
+    native_router = True
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+
+    def chat(self, messages, tools=None):
+        self.calls.append((list(messages), tools))
+        return self.reply
+
+
+@pytest.mark.parametrize("browser,query", [("Brave", "train tickets"), ("Chrome", "python docs")])
+def test_search(monkeypatch, browser, query):
+    model = Model({"tool_calls": [{"function": {"name": "search_web", "arguments": {"query": query}}}]})
+    monkeypatch.setattr(loop, "call_tool", lambda *a, **kw: {"status":"awaiting_approval", "message":"search", "action_id":"test"})
+    result = loop.run_agent(model, f"opne {browser} and look up {query}")
+    assert result["steps"][0]["args"]["browser"] == browser.lower()
+    assert result["steps"][0]["args"]["query"] == query
+    assert len(model.calls) == 1 and model.calls[0][1]
+
+
+def test_notes(tmp_path, monkeypatch):
+    monkeypatch.setattr(skill_notes, "ROOT", tmp_path / "local")
+    source = tmp_path / "note.md"
+    source.write_text("Use short sentences.")
+    skill_notes.install("short", source)
+    with pytest.raises(FileExistsError):
+        skill_notes.install("short", source)
+    with pytest.raises(ValueError):
+        skill_notes.install("../escape", source)
+    model = Model({"content":"Hello"})
+    loop.run_agent(model, "/skill short Hi")
+    messages = model.calls[0][0]
+    assert messages[-1]["content"] == "Hi"
+    assert "Use short sentences." in messages[-2]["content"]
+
+
+@pytest.mark.parametrize("path", ["/memory/facts", "/conversations", "/generate"])
+def test_login(monkeypatch, path):
+    monkeypatch.setattr(local_auth, "_api_key", lambda: "test")
+    app = FastAPI()
+    local_auth.install_auth(app)
+    app.get(path)(lambda: {})
+    client = TestClient(app)
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers={"Authorization":"Bearer test"}).status_code == 200
+
+
+@pytest.mark.parametrize("url", ["https://ample.com", "https://[invalid", "https://user@example.com"])
+def test_url(url):
+    assert loop._guard_invented_url("open_website", {"url":url}, "open example.com")[0] == "search_web"
+
+
+def test_auto_browser_search_once(monkeypatch):
+    model = Model({"tool_calls": [{"function": {"name": "search_web", "arguments": {"query": "train tickets"}}}]})
+    decisions = []
+    monkeypatch.setattr(loop, "call_tool", lambda *a, **kw: {"status":"awaiting_approval", "action_id":"one", "kind":"desktop"})
+    monkeypatch.setattr(loop.approvals, "decide", lambda key, ok: decisions.append((key, ok)) or {"status":"done"})
+    result = loop.run_agent(model, "Look up train tickets using Brave", mode="auto")
+    assert decisions == [("one", True)]
+    assert result["steps"][0]["args"]["browser"] == "brave"

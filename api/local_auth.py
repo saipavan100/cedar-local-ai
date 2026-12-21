@@ -72,7 +72,7 @@ def _session_cookie(response):
 
 
 def _take_login_code():
-    """Read and delete the one-time code written by Start-Cedar.ps1."""
+    """Read and delete the one-time code written by Cedar.exe."""
     try:
         data = json.loads(LOGIN_CODE_FILE.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -96,7 +96,7 @@ def install_auth(app: FastAPI):
             path.startswith("/tools/files/") or
             path.startswith("/approvals") or
             path.startswith("/settings/") or
-            path.startswith("/conversations/")
+            path.split("/")[1] in {"conversations", "memory", "generate"}
         )
 
         if protected:
@@ -114,6 +114,11 @@ def install_auth(app: FastAPI):
                             (b"authorization", ("Bearer " + key).encode("latin-1"))
                         )
                         request.scope["headers"] = headers
+
+            key = _api_key()
+            supplied = dict(headers).get(b"authorization", b"")
+            if not key or not hmac.compare_digest(supplied, ("Bearer " + key).encode()):
+                return JSONResponse({"detail": "Sign in required"}, status_code=401)
 
         return await call_next(request)
 
@@ -140,7 +145,7 @@ def install_auth(app: FastAPI):
 
     @app.get("/auth/open", include_in_schema=False)
     async def cedar_open(code: str = ""):
-        """Automatic sign-in: Start-Cedar.ps1 opens this with a one-time code."""
+        """Automatic sign-in: Cedar.exe opens this with a one-time code."""
         expected = _take_login_code()
         target = RedirectResponse("/", status_code=303)
         if expected and hmac.compare_digest(code, expected):

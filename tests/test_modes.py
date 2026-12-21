@@ -124,3 +124,44 @@ def test_plan_collects_steps_across_rounds(sandbox):
     run = run_agent(model, "open notepad and type hi", mode="plan")
     assert run["answer"] == 'Plan (nothing was run):\n1. open notepad\n2. type "hi" into Notepad'
     assert sandbox == [] and approvals.pending_items() == []
+
+
+def test_auto_typing_requires_review(monkeypatch):
+    typed = []
+    monkeypatch.setattr(d, "find_window", lambda name: (10, "Notepad"))
+    monkeypatch.setattr(d, "type_action", lambda item: typed.append(item["text"]))
+    run = run_agent(action_then(call("type_text", window="Notepad", text="hello")),
+                    "type hello into Notepad", mode="auto")
+    pending = run["steps"][0]["result"]
+    assert pending["status"] == "awaiting_approval"
+    assert not typed
+    approvals.decide(pending["action_id"], True)
+    assert typed == ["hello"]
+
+
+def test_auto_file_write_requires_review(tmp_path, monkeypatch):
+    from agents import tools
+    from agents.secure_file_tools import SecureFileTools
+    (tmp_path / "workspace").mkdir()
+    (tmp_path / "data").mkdir()
+    files = SecureFileTools(tmp_path)
+    monkeypatch.setattr(tools, "get_file_tools", lambda: files)
+    run = run_agent(action_then(call("write_file", path="notes.txt", content="hello")),
+                    "write hello to notes.txt", mode="auto")
+    pending = run["steps"][0]["result"]
+    assert pending["status"] == "awaiting_approval"
+    assert not (files.workspace / "notes.txt").exists()
+    approvals.decide(pending["action_id"], True)
+    assert (files.workspace / "notes.txt").read_text() == "hello"
+
+
+@pytest.mark.parametrize("kind", [None, "unknown", "file", "terminal"])
+def test_auto_launch_requires_known_desktop_queue(kind, monkeypatch):
+    from agents import agent_loop
+    called = []
+    def queue(*args, **kwargs):
+        return approvals.queue(kind, "test action", lambda: called.append(True))
+    monkeypatch.setattr(agent_loop, "call_tool", queue)
+    result = run_agent(action_then(call("launch_app", app="notepad")), "open notepad", mode="auto")
+    assert result["steps"][0]["result"]["status"] == "awaiting_approval"
+    assert not called
