@@ -95,3 +95,9 @@ def test_no_evidence_no_claim(decision):
     model.decision = decision
     result = loop.run_agent(model, "How many monitors are on my laptop?")
     assert "couldn't verify" in result["answer"] and not result["steps"]
+
+
+def test_resource_question_grounded():
+    calls = [("run_terminal",{"command":"Get-Process"})]
+    assert loop._request_is_grounded(calls, "- Which applications are consuming the most RAM?")
+    assert not loop._request_is_grounded(calls, "What is RAM?")

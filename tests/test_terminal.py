@@ -207,3 +207,28 @@ def test_auto_cluster_change_can_be_rejected(operation, monkeypatch, tmp_path):
     assert pending["status"] == "awaiting_approval"
     terminal.approvals.decide(pending["action_id"], False)
     run.assert_not_called()
+
+
+@pytest.mark.parametrize("cmd", [
+    "Get-NetAdapter | Where-Object {$_.Name -like '*Ethernet*' -or $_.Name -like '*Wi-Fi*'} | Select-Object Name, Status, InterfaceDescription | Format-List",
+    "Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 5 Name, WorkingSet64",
+])
+def test_auto_read_pipeline(monkeypatch, cmd):
+    execute = Mock(return_value=(0,"Example output",""))
+    monkeypatch.setattr(terminal,"run_process",execute)
+    model = Mock()
+    model.chat.return_value={"content":'{"state":"done","answer":"Readable summary."}'}
+    result = terminal.propose(model,"Check my laptop","powershell","","auto",first=cmd)
+    assert execute.call_count == 1
+    assert result["answer"] == "Readable summary."
+    assert result["steps"][0]["result"]["output"] == "Example output"
+
+
+@pytest.mark.parametrize("cmd", [
+    "Get-Process | Stop-Process", "Get-Service | Select-Object Name; whoami",
+    "Get-Process | Sort-Object {Remove-Item x}", "Get-NetAdapter | Where-Object {$_.Name -like 'x'; whoami}",
+    "Get-Process | Select-Object Name > file", "Get-Process | Select-Object $(whoami)",
+    "Get-Service | Select-Object Name\nwhoami", "Get-Process | Format-Table | Out-File out",
+])
+def test_unsafe_pipeline_requires_review(cmd):
+    assert not terminal.safe_pipeline(cmd)

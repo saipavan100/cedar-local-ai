@@ -567,7 +567,7 @@ updateMemoryControls();
 
     const MODE_TEXT = {
         manual: ["Manual mode", "Every action waits for your approval."],
-        auto: ["Auto mode", "App launches and searches can run immediately. Review writes, typing and system changes."],
+        auto: ["Auto mode", "Routine checks run automatically. Other commands and system changes need review."],
         plan: ["Plan mode", "Cedar reads and plans; nothing is changed."]
     };
 
@@ -603,6 +603,11 @@ updateMemoryControls();
             if (card.dataset.approvalId !== String(id)) continue;
             card.dataset.approvalState = state;
             const resultBox=card.querySelector(".approval-result");
+            const text = card.closest(".message")?.querySelector(".message-content");
+            if (card.dataset.kind === "terminal" && text && state !== "pending") {
+                text.textContent = state === "deciding" ? "Processing your decision…" : message;
+                if (state === "done") message = "Completed";
+            }
             if (/^https:\/\/easychair\.org\/publications\/paper\/[\w-]+$/m.test(message)) {
                 renderAnswer(resultBox,message);
             } else resultBox.textContent = message;
@@ -637,6 +642,7 @@ updateMemoryControls();
     function approvalCard(id, label, kind, onDecided) {
         const card = el("div", "memory-item approval-card");
         card.dataset.approvalId = String(id);
+        card.dataset.kind = kind;
         card.dataset.approvalLabel = label;
         card.dataset.approvalState = "pending";
         card.appendChild(el("div", "memory-content", label));

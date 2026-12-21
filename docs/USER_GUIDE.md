@@ -100,6 +100,8 @@ Use Refresh models after installing a model. Cedar uses a private Ollama server.
 
 ## Terminal and Kubernetes
 
+In Auto, Cedar can run simple Windows PowerShell inspections of network adapters, processes, services, volumes and drives without a prompt. Supported pipelines use plain field names, sorting, literal filters, formatting and limited first-row selection. Custom expressions, file writes and unrecognized commands still require review. A prompt means the command is outside this automatic set. Expand Tool result to inspect the underlying output when a model summary is available.
+
 Ask "How many pods and nodes are running in Minikube?" or "List running Docker containers" in regular chat. These diagnostics run local CLIs without waiting for Qwen. Without an explicit Minikube target the current kubectl context is used. Pod counts include all namespaces unless you say "namespace NAME". Running is a pod phase, while Ready is a node condition. Connection failures produce unavailable counts.
 
 For other tools choose Terminal, select PowerShell, CMD, WSL or Git Bash and enter a local working folder. Use plain English to request a command proposal or type /run git status to supply the exact command. Read every proposed command before approving it. Even Auto requires approval for general terminal commands. Plan previews them. The command runs in a new non-interactive process with the Cedar account's permissions. It cannot inherit an existing tab's variables or interactive prompts. WSL and Git Bash need separate installation. Commands can modify files or send data. Keep secrets out of chat, commands and output. Logs and history may retain them.
